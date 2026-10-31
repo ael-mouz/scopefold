@@ -1,0 +1,22 @@
+# Vagrant state and box cache
+.vagrant/
+.vagrant-home/
+
+# Build output
+build/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# Runtime logs and test residue
+*.log
+*.log.1
+svc.log
+winkey.log
+*.selftest
+
+# IDE
+.vs/
