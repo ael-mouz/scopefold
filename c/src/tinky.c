@@ -79,6 +79,9 @@ BOOL append_text(const wchar_t *path, const wchar_t *text) {
     ok = file != INVALID_HANDLE_VALUE &&
          WriteFile(file, utf8, (DWORD)(need - 1), &written, NULL) != FALSE;
     if (file != INVALID_HANDLE_VALUE) {
+        if (ok) {
+            (void)FlushFileBuffers(file);
+        }
         (void)CloseHandle(file);
     }
     (void)HeapFree(GetProcessHeap(), 0, utf8);
