@@ -113,6 +113,8 @@ void test_log() {
     const std::wstring archive = path + L".1";
     (void)::DeleteFileW(path.c_str());
     (void)::DeleteFileW(archive.c_str());
+    (void)::DeleteFileW((path + L".2").c_str());
+    (void)::DeleteFileW((path + L".3").c_str());
 
     const log_file log(path, 1u);
     log.append(L"hello\n");
@@ -121,8 +123,17 @@ void test_log() {
     log.rotate_if_needed();
     check(paths::exists(archive), "an oversized log is rotated to .1");
 
+    log.append(std::wstring(2000, L'x'));
+    log.rotate_if_needed();
+    check(paths::exists(path + L".2"), "a second rotation advances .1 to .2");
+    log.append(std::wstring(2000, L'x'));
+    log.rotate_if_needed();
+    check(paths::exists(path + L".3"), "a third rotation advances archives to .3");
+
     (void)::DeleteFileW(path.c_str());
     (void)::DeleteFileW(archive.c_str());
+    (void)::DeleteFileW((path + L".2").c_str());
+    (void)::DeleteFileW((path + L".3").c_str());
     const log_file unlimited(path, 0u);
     unlimited.append(std::wstring(2000, L'x'));
     unlimited.rotate_if_needed();

@@ -187,8 +187,16 @@ void log_file::rotate_if_needed() const {
     if (size.QuadPart < static_cast<LONGLONG>(max_size_kb_) * 1024) {
         return;
     }
-    const std::wstring archive = path_ + L".1";
-    (void)::MoveFileExW(path_.c_str(), archive.c_str(),
+    const std::wstring archive1 = path_ + L".1";
+    const std::wstring archive2 = path_ + L".2";
+    const std::wstring archive3 = path_ + L".3";
+
+    (void)::DeleteFileW(archive3.c_str());
+    (void)::MoveFileExW(archive2.c_str(), archive3.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    (void)::MoveFileExW(archive1.c_str(), archive2.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    (void)::MoveFileExW(path_.c_str(), archive1.c_str(),
                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
