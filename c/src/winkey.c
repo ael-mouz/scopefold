@@ -68,11 +68,13 @@ static void refresh_context(HWND foreground);
 
 /* ------------------------------------------------------------------- log -- */
 
-/* Moves the log to .1 when it exceeds the configured size. */
+/* Rotates the log through .1, .2 and .3; .3 is deleted as the oldest archive. */
 static void rotate_if_needed(void) {
     HANDLE        file;
     LARGE_INTEGER size;
-    wchar_t       archive[TINKY_PATH];
+    wchar_t       archive1[TINKY_PATH];
+    wchar_t       archive2[TINKY_PATH];
+    wchar_t       archive3[TINKY_PATH];
 
     if (g_cfg.max_kb == 0) {
         return;
@@ -83,12 +85,23 @@ static void rotate_if_needed(void) {
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
-    if (GetFileSizeEx(file, &size) && size.QuadPart >= (LONGLONG)g_cfg.max_kb * 1024) {
-        (void)StringCchPrintfW(archive, TINKY_PATH, L"%s.1", g_cfg.path);
-        (void)MoveFileExW(g_cfg.path, archive,
-                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < (LONGLONG)g_cfg.max_kb * 1024) {
+        (void)CloseHandle(file);
+        return;
     }
     (void)CloseHandle(file);
+
+    (void)StringCchPrintfW(archive1, TINKY_PATH, L"%s.1", g_cfg.path);
+    (void)StringCchPrintfW(archive2, TINKY_PATH, L"%s.2", g_cfg.path);
+    (void)StringCchPrintfW(archive3, TINKY_PATH, L"%s.3", g_cfg.path);
+
+    (void)DeleteFileW(archive3);
+    (void)MoveFileExW(archive2, archive3,
+                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    (void)MoveFileExW(archive1, archive2,
+                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    (void)MoveFileExW(g_cfg.path, archive1,
+                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
 /* Writes one block: header, keystrokes, newline.
