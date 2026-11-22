@@ -13,6 +13,7 @@
 
 #include <strsafe.h>
 
+#include <limits.h>
 #include <stdio.h>
 
 #define QUEUE_SLOTS   4
