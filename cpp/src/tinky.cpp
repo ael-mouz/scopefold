@@ -170,6 +170,7 @@ void log_file::append(std::wstring_view text) const {
     DWORD             written = 0;
     (void)::WriteFile(file.get(), utf8.data(), static_cast<DWORD>(utf8.size()),
                       &written, nullptr);
+    (void)::FlushFileBuffers(file.get());
 }
 
 void log_file::rotate_if_needed() const {

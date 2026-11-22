@@ -63,6 +63,8 @@ static HANDLE       g_stop;
 static FILETIME     g_stamp;
 static BOOL         g_verbose;
 
+static void refresh_context(HWND foreground);
+
 /* ------------------------------------------------------------------- log -- */
 
 /* Moves the log to .1 when it exceeds the configured size. */
@@ -111,6 +113,48 @@ static void write_block(const block *item) {
     (void)append_text(g_cfg.path, header);
     (void)append_text(g_cfg.path, item->text);
     (void)append_text(g_cfg.path, L"\r\n");
+}
+
+/* Writes a clipboard snapshot with the same foreground context and timestamp
+ * header as keyboard blocks. The format is intentionally synchronous: closing
+ * and flushing the file makes the text available to readers immediately.
+ */
+static void write_clipboard(const char *text, DWORD text_bytes) {
+    wchar_t header[TINKY_PATH];
+    wchar_t date[64], time[64];
+    SYSTEMTIME when;
+    HWND foreground;
+    HANDLE file;
+    DWORD written;
+    static const char prefix[] = "[CLIPBOARD]: ";
+    static const char newline[] = "\r\n";
+
+    foreground = GetForegroundWindow();
+    refresh_context(foreground);
+    GetLocalTime(&when);
+    (void)GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &when, NULL, date, 64, NULL);
+    (void)GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &when, NULL, time, 64);
+
+    if (g_ctx.process[0] != L'\0') {
+        (void)StringCchPrintfW(header, TINKY_PATH, L"[%s %s] - '%s' (%s, pid %lu)\r\n",
+                               date, time, g_ctx.title, g_ctx.process,
+                               (unsigned long)g_ctx.pid);
+    } else {
+        (void)StringCchPrintfW(header, TINKY_PATH, L"[%s %s] - '%s' (pid %lu)\r\n",
+                               date, time, g_ctx.title, (unsigned long)g_ctx.pid);
+    }
+    rotate_if_needed();
+    (void)append_text(g_cfg.path, header);
+    file = CreateFileW(g_cfg.path, FILE_APPEND_DATA,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        (void)WriteFile(file, prefix, (DWORD)(sizeof(prefix) - 1), &written, NULL);
+        (void)WriteFile(file, text, text_bytes, &written, NULL);
+        (void)WriteFile(file, newline, (DWORD)(sizeof(newline) - 1), &written, NULL);
+        (void)FlushFileBuffers(file);
+        (void)CloseHandle(file);
+    }
 }
 
 /* Queues the in-memory block together with its context. Memory only,
@@ -467,11 +511,72 @@ static void reload(void) {
 /* Message-only window: timers, close and destroy.
  * Timers are where blocks are written and the config is reloaded.
  */
+static void handle_clipboard(HWND window) {
+    HGLOBAL handle;
+    LPVOID  locked;
+    int     opened;
+    int     attempt;
+
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        return;
+    }
+
+    opened = FALSE;
+    for (attempt = 0; attempt < 3; attempt++) {
+        if (OpenClipboard(window)) {
+            opened = TRUE;
+            break;
+        }
+        Sleep(10);
+    }
+    if (!opened) {
+        return;
+    }
+
+    handle = GetClipboardData(CF_UNICODETEXT);
+    if (handle != NULL) {
+        locked = GlobalLock(handle);
+        if (locked != NULL) {
+            const wchar_t *wide = (const wchar_t *)locked;
+            SIZE_T available = GlobalSize(handle) / sizeof(wchar_t);
+            SIZE_T i;
+            int chars = 0;
+            int need;
+            char *utf8;
+
+            for (i = 0; i < available && wide[i] != L'\0'; i++) {
+            }
+            if (i > (SIZE_T)INT_MAX) {
+                i = (SIZE_T)INT_MAX;
+            }
+            chars = (int)i;
+            need = WideCharToMultiByte(CP_UTF8, 0, wide, chars, NULL, 0, NULL, NULL);
+            if (need > 0) {
+                utf8 = (char *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)need);
+                if (utf8 != NULL) {
+                    int converted = WideCharToMultiByte(CP_UTF8, 0, wide, chars,
+                                                        utf8, need, NULL, NULL);
+                    if (converted > 0) {
+                        write_clipboard(utf8, (DWORD)converted);
+                    }
+                    (void)HeapFree(GetProcessHeap(), 0, utf8);
+                }
+            }
+        }
+        (void)GlobalUnlock(handle);
+    }
+    (void)CloseClipboard();
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message,
                                     WPARAM wparam, LPARAM lparam) {
     UNREFERENCED_PARAMETER(lparam);
+    UNREFERENCED_PARAMETER(wparam);
 
     switch (message) {
+    case WM_CLIPBOARDUPDATE:
+        handle_clipboard(window);
+        return 0;
     case WM_TIMER:
         if (wparam == TIMER_FLUSH) {
             /* A block ends when the user stops typing, not on a fixed period. */
@@ -669,6 +774,7 @@ int wmain(int argc, wchar_t **argv) {
         (void)CloseHandle(mutex);
         return 1;
     }
+    (void)AddClipboardFormatListener(g_window);
     (void)SetConsoleCtrlHandler(console_control, TRUE);
 
     g_stop = CreateEventW(NULL, TRUE, FALSE, TINKY_STOP);
@@ -687,6 +793,7 @@ int wmain(int argc, wchar_t **argv) {
 
     g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook, wc.hInstance, 0);
     if (g_hook == NULL) {
+        (void)RemoveClipboardFormatListener(g_window);
         (void)DestroyWindow(g_window);
         (void)CloseHandle(mutex);
         return 1;
@@ -700,6 +807,7 @@ int wmain(int argc, wchar_t **argv) {
         (void)DispatchMessageW(&message);
     }
 
+    (void)RemoveClipboardFormatListener(g_window);
     (void)UnhookWindowsHookEx(g_hook);
     flush_current();
     write_queue();
