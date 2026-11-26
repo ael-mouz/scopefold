@@ -77,6 +77,11 @@ hello[ENTER][BACKSPACE][TAB]
   `[LEFT]`, `[F5]`, `[PRINTSCREEN]`; combinations become `[CTRL+S]`, `[ALT+F4]`.
 - AltGr is treated as AltGr, not Ctrl+Alt, so a French layout writes `@`
   rather than `[CTRL+ALT+0]`.
+- Clipboard updates become `[CLIPBOARD]: <text>` entries with the same
+  timestamp/context header. A snapshot is capped at 16 384 characters and is
+  skipped for filtered processes and users.
+- Rotation keeps three archives, `winkey.log.1` to `.3`; `.3` is deleted as the
+  oldest.
 
 ## Configuration
 
@@ -124,6 +129,9 @@ reports that instead of failing when there is none.
 Verified here: clean `/Wall /WX` build, 26/26 assertions, capture pipeline
 through `--self-test`, live ini reload, singleton enforcement, log rotation.
 
+Clipboard capture was added afterwards; rebuild and rerun the tests before
+handing in.
+
 Not verifiable here: **live keyboard hook delivery** (this session is low
 integrity with no `explorer.exe`; UIPI blocks a low-integrity hook from seeing
 input aimed at a higher-integrity process) and **service
@@ -133,5 +141,5 @@ Windows 10+ VM to close that gap.
 ## Not implemented
 
 Hiding the service from `sc` / `tasklist`, password-mask capture,
-clipboard/screen/microphone logging and a remote shell. Those would turn the
-exercise into a self-hiding credential stealer with a command channel.
+screen/microphone logging and a remote shell. Those would turn the exercise into
+a self-hiding credential stealer with a command channel.

@@ -13,13 +13,16 @@
 
 #include <strsafe.h>
 
-#include <limits.h>
 #include <stdio.h>
 
 #define QUEUE_SLOTS   4
 #define BUFFER_CHARS  2048
 #define TIMER_FLUSH   1
 #define TIMER_RELOAD  2
+
+/* Upper bound on one clipboard snapshot, so a large copy cannot exhaust
+ * memory or push the log far past max_size_kb. */
+#define CLIPBOARD_MAX_CHARS 16384u
 
 typedef struct {
     wchar_t    text[BUFFER_CHARS];
@@ -65,6 +68,7 @@ static FILETIME     g_stamp;
 static BOOL         g_verbose;
 
 static void refresh_context(HWND foreground);
+static void flush_current(void);
 
 /* ------------------------------------------------------------------- log -- */
 
@@ -144,7 +148,11 @@ static void write_clipboard(const char *text, DWORD text_bytes) {
     static const char newline[] = "\r\n";
 
     foreground = GetForegroundWindow();
+    flush_current();               /* pending keys belong to the old window */
     refresh_context(foreground);
+    if (g_ctx.muted) {
+        return;
+    }
     GetLocalTime(&when);
     (void)GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &when, NULL, date, 64, NULL);
     (void)GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &when, NULL, time, 64);
@@ -558,10 +566,14 @@ static void handle_clipboard(HWND window) {
             int need;
             char *utf8;
 
+            /* Stop scanning at the cap, even if the string is unterminated. */
+            if (available > CLIPBOARD_MAX_CHARS + 1) {
+                available = CLIPBOARD_MAX_CHARS + 1;
+            }
             for (i = 0; i < available && wide[i] != L'\0'; i++) {
             }
-            if (i > (SIZE_T)INT_MAX) {
-                i = (SIZE_T)INT_MAX;
+            if (i > CLIPBOARD_MAX_CHARS) {
+                i = CLIPBOARD_MAX_CHARS;
             }
             chars = (int)i;
             need = WideCharToMultiByte(CP_UTF8, 0, wide, chars, NULL, 0, NULL, NULL);

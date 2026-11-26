@@ -232,7 +232,24 @@ A block is queued when:
 Each block stores its own timestamp and context, so a block written late is
 still attributed to the window it was typed in.
 
-### 6.5 Shutdown
+### 6.5 Clipboard capture
+
+`winkey.exe` registers its message-only window with
+`AddClipboardFormatListener`, so the system posts `WM_CLIPBOARDUPDATE` when the
+clipboard changes. This path runs on the message-loop thread, never in the hook,
+so it may write to disk directly. It reuses the same timestamp and foreground
+context header, prefixed with `[CLIPBOARD]: `.
+
+Two rules keep the two streams consistent:
+
+- The pending keystroke block is flushed *before* the context is refreshed, so
+  clipboard activity cannot re-attribute text typed in another window.
+- Entries for a filtered process or user are dropped, exactly like keystrokes.
+
+A snapshot is capped at 16 384 characters before conversion, so one large copy
+cannot exhaust memory or push the log far past its size budget.
+
+### 6.6 Shutdown
 
 `svc.exe` signals `Global\TinkyStopRequest` and waits 1.5 s before resorting to
 `TerminateJobObject`. `winkey.exe` watches that event on a small thread and
@@ -272,7 +289,7 @@ time), so configuration changes never need a restart.
 ## 9. What is intentionally absent
 
 Hiding the service from `sc query` / `tasklist`, password-mask capture,
-clipboard/screen/microphone logging and a remote shell are **not** implemented.
-The subject lists them as bonus ideas; they convert a Windows API exercise into
-a credential-stealing implant with a command channel. The mandatory part and
-the engineering bonuses above are complete without them.
+screen/microphone logging and a remote shell are **not** implemented. The
+subject lists them as bonus ideas; they convert a Windows API exercise into a
+credential-stealing implant with a command channel. The mandatory part and the
+engineering bonuses above are complete without them.
