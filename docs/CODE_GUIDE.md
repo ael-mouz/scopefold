@@ -200,7 +200,7 @@ Timings: `TINKY_STOP_TIMEOUT` 10 s, `TINKY_SESSION_POLL` 3 s,
 | `launch(token, session, info)` | Builds `"<payload>" --config "<ini>"`, starts it with `lpDesktop = winsta0\default` and `CREATE_NO_WINDOW|CREATE_SUSPENDED`, verifies with `ProcessIdToSessionId` that it really landed in `session`, assigns it to the job, and resumes it. |
 | `report(state, wait_hint)` | Fills `g_status` (type, state, checkpoint, accepted controls) and pushes it with `SetServiceStatus`. |
 | `kill_child()` | `TerminateJobObject(g_job)` then closes `g_child`. |
-| `file_stamp(path)` | `ftLastWriteTime` as a 64-bit value, 0 when unreadable. Compared to detect a replaced payload. |
+| `file_stamp(path)` | `ftLastWriteTime` as a 64-bit value, 0 when unreadable. Compared to detect a replaced payload; best effort, because a running image cannot be replaced. |
 | `enable_privilege(name)` | `OpenProcessToken` + `LookupPrivilegeValueW` + `AdjustTokenPrivileges`. Silent on failure. |
 | `open_sc(access)` | `OpenSCManagerW`, reporting a failure. |
 | `with_service(access, action)` | Opens the SCM, opens the service, runs `action(handle)`, closes both exactly once. `install` opens its own handles; the other commands use this. |

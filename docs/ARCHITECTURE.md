@@ -280,9 +280,10 @@ path. This is why stopping the service does not lose the last few keystrokes.
 
 The subject asks for updating the service during its runtime. Two paths exist.
 
-### 7.1 Payload hot-swap
+### 7.1 Payload hot-swap (best effort)
 
-Replacing the keylogger is the common case and needs no service restart:
+Replacing the keylogger normally needs no service restart. The supervisor
+remembers `winkey.exe`'s `ftLastWriteTime` and relaunches when it changes:
 
 1. The supervisor remembers `winkey.exe`'s `ftLastWriteTime`.
 2. Every 2 s it compares the current stamp with the remembered one.
@@ -291,6 +292,10 @@ Replacing the keylogger is the common case and needs no service restart:
 
 `winkey.exe` reloads `tinky.ini` on its own every 5 s (comparing the write
 time), so configuration changes never need a restart.
+
+Windows locks a running executable, so replacing `winkey.exe` in place only
+works while the payload is not running. The reliable update path is the service
+replacement below; payload respawn after a crash is covered in §6.
 
 ### 7.2 Service binary update
 

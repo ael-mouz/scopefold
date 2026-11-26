@@ -118,7 +118,7 @@ hello[ENTER][BACKSPACE][TAB]
 | `[filter] ignore_titles` | window title substrings to skip |
 | `[filter] only_titles` | when set, capture only these windows |
 | `[service] restart_delay_ms` | respawn delay if the payload dies |
-| `[service] hot_update` | restart the payload when `winkey.exe` changes |
+| `[service] hot_update` | restart the payload when `winkey.exe` changes (best effort; a running image is locked) |
 | `[keys] capture_modifiers` | log `[SHIFT]` / `[CTRL]` when pressed alone |
 
 An explicitly empty `ignore_processes=` clears the default list; an absent key
