@@ -53,10 +53,11 @@ BOOL path_join(wchar_t *out, size_t cch, const wchar_t *dir, const wchar_t *name
  * keylogger's timer; never from the hook itself. */
 BOOL append_text(const wchar_t *path, const wchar_t *text);
 
-/* JSON-lines support. Values are escaped as JSON strings and written one at a
- * time, so a long clipboard snapshot never needs a giant stack buffer. */
+/* JSON-lines support: escape one value, or append a complete record. */
 BOOL json_escape(wchar_t *out, size_t cch, const wchar_t *text);
-BOOL append_json_string(const wchar_t *path, const wchar_t *text);
+BOOL append_json_record(const wchar_t *path, const SYSTEMTIME *when,
+                        const wchar_t *type, const wchar_t *title,
+                        const wchar_t *process, DWORD pid, const wchar_t *text);
 void json_timestamp(wchar_t *out, size_t cch, const SYSTEMTIME *when);
 
 /* Timestamped line to the service diagnostic log. No-op when path is empty. */

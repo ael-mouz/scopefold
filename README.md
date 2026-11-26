@@ -114,10 +114,10 @@ channel.
 | | C | C++ |
 |---|---|---|
 | Source files | 7 | 7 |
-| Total lines | 2 391 | 2 421 |
-| Lines that are code | 1 819 | 1 917 |
-| `svc.exe` | 154 112 B | 419 840 B |
-| `winkey.exe` | 159 232 B | 432 128 B |
+| Total lines | 2 334 | 2 402 |
+| Lines that are code | 1 824 | 1 941 |
+| `svc.exe` | 154 624 B | 419 840 B |
+| `winkey.exe` | 158 720 B | 430 592 B |
 | Assertions | 41 | 41 |
 | `/wd` suppressions | 6 | 8 |
 
@@ -151,9 +151,10 @@ vendored here: the build environment has no vcpkg or nuget. Dropping
 Verified for **both** trees: clean `/Wall /WX` build with NMAKE, all 41
 configuration assertions green, capture pipeline green through
 `winkey.exe --self-test` in both text and JSON modes, live ini reload observed,
-singleton enforced, three-deep log rotation, generated usage text. The clipboard
-listener is exercised by the self-test pipeline, and the richer `status` command
-is covered by the same build and code path as the other SCM commands.
+singleton enforced, three-deep log rotation (C++ test), generated usage text. The
+clipboard listener and the richer `status` output compile in both trees but need
+an interactive desktop and an installed service respectively, so the self-test
+does not exercise them.
 
 Not verifiable without an elevated interactive session, for both: **live
 keyboard hook delivery** and **service install/start/stop/delete**. This

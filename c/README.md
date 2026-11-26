@@ -140,7 +140,8 @@ reports that instead of failing when there is none.
 
 Verified here: clean `/Wall /WX` build, all 41 assertions green, capture pipeline
 through `--self-test` in both text and JSON modes, live ini reload, singleton
-enforcement, three-deep log rotation, and the richer `svc status` output.
+enforcement, and three-deep log rotation. The richer `svc status` output needs an
+installed service, so the self-test does not exercise it.
 
 Not verifiable here: **live keyboard hook delivery** (this session is low
 integrity with no `explorer.exe`; UIPI blocks a low-integrity hook from seeing

@@ -1,4 +1,4 @@
-﻿/* Tinky Winky - configuration module (implementation). */
+/* Tinky Winky - configuration module (implementation). */
 #include "config.h"
 
 #include <strsafe.h>
@@ -54,61 +54,15 @@ static DWORD clamp_num(DWORD value, DWORD low, DWORD high) {
 
 /* ------------------------------------------------------------- public API -- */
 
-/* Case-insensitive membership test over a comma separated list.
- * Scans in place: no copy, so a long list is never truncated.
- */
-BOOL list_has(const wchar_t *list, const wchar_t *item) {
-    const size_t   item_len = (item != NULL) ? wcslen(item) : 0;
-    const wchar_t *cursor;
-
-    if (list == NULL || item == NULL || item_len == 0) {
-        return FALSE;
-    }
-
-    cursor = list;
-    while (*cursor != L'\0') {
-        const wchar_t *comma = wcschr(cursor, L',');
-        const wchar_t *stop;
-
-        if (comma == NULL) {
-            comma = cursor + wcslen(cursor);
-            stop  = comma;
-        } else {
-            stop = comma;
-        }
-        while (cursor < stop && (*cursor == L' ' || *cursor == L'\t')) {
-            cursor++;
-        }
-        while (stop > cursor && (stop[-1] == L' ' || stop[-1] == L'\t')) {
-            stop--;
-        }
-        if ((size_t)(stop - cursor) == item_len && _wcsnicmp(cursor, item, item_len) == 0) {
-            return TRUE;
-        }
-        if (*comma == L'\0') {
-            break;
-        }
-        cursor = comma + 1;
-    }
-    return FALSE;
-}
-
-/* Case-insensitive substring test over a comma separated list. Empty tokens
- * match nothing, so `ignore_titles=,` cannot accidentally mute everything. */
-BOOL list_contains(const wchar_t *list, const wchar_t *item) {
-    const size_t   item_len = (item != NULL) ? wcslen(item) : 0;
-    const wchar_t *cursor;
-
-    if (list == NULL || item == NULL || item_len == 0) {
-        return FALSE;
-    }
-    cursor = list;
+/* Yields the next trimmed, non-empty token of a comma separated list.
+ * Returns the cursor to resume from, or NULL at the end. Scans in place. */
+static const wchar_t *next_token(const wchar_t *cursor, const wchar_t **token,
+                                 size_t *length) {
     while (*cursor != L'\0') {
         const wchar_t *comma = wcschr(cursor, L',');
         const wchar_t *stop = (comma != NULL) ? comma : cursor + wcslen(cursor);
         const wchar_t *first = cursor;
         const wchar_t *last = stop;
-        size_t        token_len, offset;
 
         while (first < last && (*first == L' ' || *first == L'\t')) {
             first++;
@@ -116,20 +70,61 @@ BOOL list_contains(const wchar_t *list, const wchar_t *item) {
         while (last > first && (last[-1] == L' ' || last[-1] == L'\t')) {
             last--;
         }
-        token_len = (size_t)(last - first);
-        if (token_len > 0 && token_len <= item_len) {
-            for (offset = 0; offset + token_len <= item_len; offset++) {
-                if (_wcsnicmp(first, item + offset, token_len) == 0) {
-                    return TRUE;
-                }
-            }
+        if (first < last) {
+            *token = first;
+            *length = (size_t)(last - first);
+            return (comma != NULL) ? comma + 1 : stop;
         }
         if (comma == NULL) {
             break;
         }
         cursor = comma + 1;
     }
-    return FALSE;
+    return NULL;
+}
+
+/* Case-insensitive whole-token membership test. */
+BOOL list_has(const wchar_t *list, const wchar_t *item) {
+    const size_t   item_len = (item != NULL) ? wcslen(item) : 0;
+    const wchar_t *cursor = list;
+    const wchar_t *token;
+    size_t         length;
+
+    if (list == NULL || item == NULL || item_len == 0) {
+        return FALSE;
+    }
+    for (;;) {
+        cursor = next_token(cursor, &token, &length);
+        if (cursor == NULL) {
+            return FALSE;
+        }
+        if (length == item_len && _wcsnicmp(token, item, length) == 0) {
+            return TRUE;
+        }
+    }
+}
+
+/* Case-insensitive substring test, used by the window-title filters. */
+BOOL list_contains(const wchar_t *list, const wchar_t *item) {
+    const size_t   item_len = (item != NULL) ? wcslen(item) : 0;
+    const wchar_t *cursor = list;
+    const wchar_t *token;
+    size_t         length, offset;
+
+    if (list == NULL || item == NULL || item_len == 0) {
+        return FALSE;
+    }
+    for (;;) {
+        cursor = next_token(cursor, &token, &length);
+        if (cursor == NULL) {
+            return FALSE;
+        }
+        for (offset = 0; offset + length <= item_len; offset++) {
+            if (_wcsnicmp(token, item + offset, length) == 0) {
+                return TRUE;
+            }
+        }
+    }
 }
 
 /* An allow list restricts capture to matching titles; a deny list always wins. */

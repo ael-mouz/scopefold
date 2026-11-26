@@ -264,9 +264,10 @@ foreground thread's keyboard layout decides each character. Setting
 
 The timestamp is ISO 8601 instead of locale-formatted, because JSON consumers
 need a stable format. Every string value is escaped for quotes, backslashes and
-control characters; the C writer emits long values in chunks so a maximum-size
-clipboard copy never needs a giant stack buffer. Clipboard records use
-`"type":"clipboard"` and pass through the same filters as keystrokes.
+control characters; the C writer assembles one record in a heap block and writes
+it with a single append, so a maximum-size clipboard snapshot never needs a giant
+stack buffer. Clipboard records use `"type":"clipboard"` and pass through the
+same filters as keystrokes.
 
 ### 6.7 Shutdown
 
