@@ -17,7 +17,7 @@ src/tinky.hpp    foundation interface
 src/tinky.cpp    foundation implementation
 src/config.hpp   config type, filter predicates and loader
 src/config.cpp   ini parsing, validation, clamping
-src/svc.cpp      service: commands, tokens, supervision, rich status
+src/svc.cpp      service: commands, tokens, supervision, self-update, rich status
 src/winkey.cpp   keylogger: hook, context cache, conversion, clipboard, log queue
 tests/config_test.cpp   configuration, filtering and log rotation tests
 ```
@@ -52,6 +52,9 @@ works without a keyboard or an interactive desktop. It writes to
   on the message loop, flushes the pending keystroke block before refreshing the
   foreground context, and drops entries from filtered processes/users. One
   snapshot is capped at 16 384 characters.
+- **`update` stages a temporary copy of `svc.exe`.** The console process exits,
+  the copy stops the service, swaps the image with a short sharing-retry,
+  restarts it, and restores `svc.exe.old` if the new image does not start.
 - **Title filters share that context.** `only_titles` restricts capture to
   matching windows; `ignore_titles` vetoes them. Both are case-insensitive
   substring matches on the sanitized foreground title, and a deny wins.

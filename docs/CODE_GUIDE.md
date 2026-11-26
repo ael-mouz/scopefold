@@ -203,7 +203,7 @@ Timings: `TINKY_STOP_TIMEOUT` 10 s, `TINKY_SESSION_POLL` 3 s,
 | `file_stamp(path)` | `ftLastWriteTime` as a 64-bit value, 0 when unreadable. Compared to detect a replaced payload. |
 | `enable_privilege(name)` | `OpenProcessToken` + `LookupPrivilegeValueW` + `AdjustTokenPrivileges`. Silent on failure. |
 | `open_sc(access)` | `OpenSCManagerW`, reporting a failure. |
-| `with_service(access, action)` | Opens the SCM, opens the service, runs `action(handle)`, closes both exactly once. All five commands go through it. |
+| `with_service(access, action)` | Opens the SCM, opens the service, runs `action(handle)`, closes both exactly once. `install` opens its own handles; the other commands use this. |
 | `wait_state(service, wanted, timeout)` | Polls `QueryServiceStatus` every 200 ms. |
 | `scan_payload(payload, terminate)` | One Toolhelp scan for `winkey.exe` processes whose full image path equals the payload. Terminates every match, or returns the first PID. |
 | `kill_orphans(payload)` | `scan_payload(payload, TRUE)`: sweeps stragglers the job object did not catch. |
@@ -212,6 +212,11 @@ Timings: `TINKY_STOP_TIMEOUT` 10 s, `TINKY_SESSION_POLL` 3 s,
 | `cmd_install()` | Quotes the current exe path, `CreateServiceW(... SERVICE_AUTO_START ..., L"LocalSystem")`, sets failure actions (restart 5 s, restart 10 s, none) and a description. |
 | `action_start` / `action_stop` / `action_delete` / `action_status` | The actual command bodies, each taking an already-open service handle. `action_status` uses `QueryServiceStatusEx` for the PID, `QueryServiceConfigW` for start type and image path, then `payload_pid()` for keylogger health. |
 | `cmd_start` / `cmd_stop` / `cmd_delete` / `cmd_status` | One line each: pair the action with the access rights it needs. `status` asks for `SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG`. |
+| `module_path()` / `absolute_path(path)` | Resolve the running `svc.exe` and the update source to absolute paths. |
+| `is_pe_image(path)` | Reads the DOS header and NT signature; rejects a non-executable update source. |
+| `move_with_retry(from, to)` | `MoveFileExW` with a short retry on sharing violations while the console updater is still exiting. |
+| `apply_update(image, source, dir, pid)` | Staged-copy body: stop, back up to `.old`, copy the new image, restart; restores `.old` when a step fails. |
+| `cmd_update(source)` | `update <new-svc.exe>`: validate, stage a copy in `%TEMP%`, spawn it, then exit so the copy can replace `svc.exe`. |
 | `usage()` | Prints the command list **generated from** `k_commands`. |
 
 ### `supervise()` — the heart of the service
@@ -424,6 +429,25 @@ killed, the job handle closes and the child dies with it.
 ```
 svc.exe delete -> stop if running -> DeleteService -> kill_orphans(payload)
 ```
+
+### Update
+
+```
+svc.exe update new.exe
+  validate source (PE, not the running svc.exe)
+  stage %TEMP%\tinky-update-<pid>.exe; spawn it; print "Update scheduled"; exit
+
+staged copy
+  stop the service if running, wait STOPPED
+  rename svc.exe -> svc.exe.old, copy new.exe -> svc.exe (retry sharing)
+  start the service if it was running, wait RUNNING
+  on failure: stop, restore svc.exe.old, start the old image
+  on success: delete svc.exe.old
+  schedule the staged copy itself for deletion at reboot
+```
+
+The update command returns before the swap finishes; `svc.log` records
+`update: installed ...` and `status` shows the restarted service.
 
 ---
 

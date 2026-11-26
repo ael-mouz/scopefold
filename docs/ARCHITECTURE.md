@@ -278,9 +278,11 @@ path. This is why stopping the service does not lose the last few keystrokes.
 
 ## 7. Hot update
 
-The subject asks for updating the service during its runtime. Replacing a
-running service image requires stopping the SCM entry, so this is implemented
-at the payload level, which is where updates actually matter:
+The subject asks for updating the service during its runtime. Two paths exist.
+
+### 7.1 Payload hot-swap
+
+Replacing the keylogger is the common case and needs no service restart:
 
 1. The supervisor remembers `winkey.exe`'s `ftLastWriteTime`.
 2. Every 2 s it compares the current stamp with the remembered one.
@@ -289,6 +291,21 @@ at the payload level, which is where updates actually matter:
 
 `winkey.exe` reloads `tinky.ini` on its own every 5 s (comparing the write
 time), so configuration changes never need a restart.
+
+### 7.2 Service binary update
+
+A running executable cannot be renamed or replaced, so `svc.exe update
+<new-svc.exe>` copies itself to `%TEMP%` and exits. The staged copy:
+
+1. stops the service and waits for `STOPPED`;
+2. renames `svc.exe` to `svc.exe.old`, then copies the new PE over `svc.exe`;
+3. restarts the service if it was running;
+4. on failure, restores `svc.exe.old` and starts the old image again.
+
+The swap retries `ERROR_SHARING_VIOLATION` for a few seconds because the console
+process may still be releasing the image. Non-PE sources and the running image
+itself are rejected before the service is touched, and the update preserves the
+running/stopped state.
 
 ## 8. Failure modes
 
@@ -304,6 +321,8 @@ time), so configuration changes never need a restart.
 | Two keyloggers started | second one sees the mutex and exits with code 0 |
 | Fast user switch / logoff then logon | supervisor notices the console session changed and restarts the payload |
 | Payload is a console image | launched with `CREATE_NO_WINDOW`, so no window appears on the user's desktop |
+| `update` source is not a PE | rejected before the service is stopped |
+| New service image fails to start | `svc.exe.old` is restored and the old service is started |
 | Secure desktop (UAC prompt, Ctrl+Alt+Del) | not observed; separate desktop, by design |
 
 ## 9. What is intentionally absent

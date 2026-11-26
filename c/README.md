@@ -55,10 +55,24 @@ svc.exe start
 svc.exe status
 svc.exe stop
 svc.exe delete
+svc.exe update C:\path\to\new-svc.exe
 ```
 
 `status` prints the SCM state, service PID, wait hint/checkpoint, configured
 start type and image path, and the payload PID when `winkey.exe` is running.
+
+## Updating the service
+
+`update` replaces the running service image in place. It stages a copy of the
+current `svc.exe` in `%TEMP%`, prints `Update scheduled` and exits, so the staged
+copy can take over the file. The copy stops the service, renames the old
+`svc.exe` to `svc.exe.old`, copies the new image into place, restarts the service
+if it was running, and deletes the backup. If the new image does not start, the
+backup is restored and the old service is started again.
+
+The new file must be a PE image; non-executables and the running `svc.exe` are
+rejected before anything is touched. Because the command returns before the swap
+completes, check `svc.log` or run `svc.exe status` a few seconds later.
 
 ## The log
 
@@ -140,14 +154,12 @@ reports that instead of failing when there is none.
 
 Verified here: clean `/Wall /WX` build, all 41 assertions green, capture pipeline
 through `--self-test` in both text and JSON modes, live ini reload, singleton
-enforcement, and three-deep log rotation. The richer `svc status` output needs an
-installed service, so the self-test does not exercise it.
+enforcement, three-deep log rotation, and an elevated Windows 11 VM cycle covering
+install, start, status, stop, update (running, stopped and rollback) and delete.
 
-Not verifiable here: **live keyboard hook delivery** (this session is low
-integrity with no `explorer.exe`; UIPI blocks a low-integrity hook from seeing
-input aimed at a higher-integrity process) and **service
-install/start/stop/delete** (needs elevation). Run one elevated cycle on the
-Windows 10+ VM to close that gap.
+Not verifiable here: **live keyboard hook delivery** — the payload starts, but no
+interactive user typed into it, and UIPI is still a factor. One typing cycle on
+the Windows 10+ VM closes that gap.
 
 ## Not implemented
 

@@ -1,4 +1,4 @@
-﻿// Tinky Winky - svc.exe (C++)
+// Tinky Winky - svc.exe (C++)
 //
 // Contents:
 //   report                    push a SERVICE_STATUS to the SCM
@@ -12,14 +12,13 @@
 //   supervisor::launch        CreateProcessAsUser + session verification
 //   service_main / control    SCM plumbing
 //   payload_pid / state_name / start_name    richer `status` output
-//   cmd_install/start/stop/delete/status + kCommands table
-//
+//   cmd_install/start/stop/delete/status/update + kCommands table//
 // Registers the "tinky" service, impersonates a SYSTEM token taken from the
 // interactive session's winlogon.exe and launches winkey.exe into that session.
 // A service runs in session 0, which has no input desktop, so the payload has to
 // be created in the session that actually owns the keyboard.
 //
-// Commands: install | start | stop | delete | status
+// Commands: install | start | stop | delete | status | update <new-svc.exe>
 #include "config.hpp"
 #include "tinky.hpp"
 
@@ -28,6 +27,7 @@
 #include <winsvc.h>
 
 #include <atomic>
+#include <cwchar>
 #include <memory>
 #include <string>
 #include <vector>
@@ -556,7 +556,7 @@ const wchar_t* start_name(DWORD start) {
     }
 }
 
-int cmd_install() {
+int cmd_install(std::wstring_view) {
     const sc_handle manager = open_manager(SC_MANAGER_CREATE_SERVICE);
     if (!manager) {
         return 1;
@@ -597,7 +597,7 @@ int cmd_install() {
     return 0;
 }
 
-int cmd_start() {
+int cmd_start(std::wstring_view) {
     return with_service(SERVICE_START | SERVICE_QUERY_STATUS, [](SC_HANDLE service) {
         if (::StartServiceW(service, 0, nullptr) != FALSE) {
             console::out(L"Service (tinky) started successfully.");
@@ -612,7 +612,7 @@ int cmd_start() {
     });
 }
 
-int cmd_stop() {
+int cmd_stop(std::wstring_view) {
     return with_service(SERVICE_STOP | SERVICE_QUERY_STATUS, [](SC_HANDLE service) {
         SERVICE_STATUS status{};
         if (::QueryServiceStatus(service, &status) == FALSE) {
@@ -637,7 +637,7 @@ int cmd_stop() {
     });
 }
 
-int cmd_delete() {
+int cmd_delete(std::wstring_view) {
     return with_service(SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE, [](SC_HANDLE service) {
         SERVICE_STATUS status{};
         if (::QueryServiceStatus(service, &status) != FALSE &&
@@ -656,7 +656,7 @@ int cmd_delete() {
     });
 }
 
-int cmd_status() {
+int cmd_status(std::wstring_view) {
     return with_service(SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG, [](SC_HANDLE service) {
         SERVICE_STATUS_PROCESS status{};
         DWORD                  needed = 0;
@@ -695,25 +695,231 @@ int cmd_status() {
     });
 }
 
+// ----------------------------------------------------------- self-update --
+
+std::wstring absolute_path(std::wstring_view path) {
+    const std::wstring input(path);
+    std::wstring       full(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = ::GetFullPathNameW(input.c_str(), static_cast<DWORD>(full.size()),
+                                           full.data(), nullptr);
+        if (n == 0) {
+            return {};
+        }
+        if (static_cast<std::size_t>(n) < full.size()) {
+            full.resize(n);
+            return full;
+        }
+        full.resize(n);
+    }
+}
+
+bool is_pe_image(const std::wstring& path) {
+    handle file(::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file) {
+        return false;
+    }
+    IMAGE_DOS_HEADER dos{};
+    DWORD            read = 0;
+    if (::ReadFile(file.get(), &dos, static_cast<DWORD>(sizeof(dos)), &read, nullptr) == FALSE ||
+        read != static_cast<DWORD>(sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew <= 0) {
+        return false;
+    }
+    LARGE_INTEGER offset{};
+    offset.QuadPart = dos.e_lfanew;
+    if (::SetFilePointerEx(file.get(), offset, nullptr, FILE_BEGIN) == FALSE) {
+        return false;
+    }
+    DWORD signature = 0;
+    if (::ReadFile(file.get(), &signature, static_cast<DWORD>(sizeof(signature)), &read,
+                   nullptr) == FALSE) {
+        return false;
+    }
+    return read == static_cast<DWORD>(sizeof(signature)) && signature == IMAGE_NT_SIGNATURE;
+}
+
+// The console updater that spawned us can still hold the image for a moment.
+bool move_with_retry(const std::wstring& from, const std::wstring& to) {
+    DWORD error = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < 300; ++attempt) {
+        if (::MoveFileExW(from.c_str(), to.c_str(),
+                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE) {
+            return true;
+        }
+        error = ::GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) {
+            break;
+        }
+        ::Sleep(100);
+    }
+    ::SetLastError(error);
+    return false;
+}
+
+// Runs from the temporary copy after the console svc.exe has exited.
+int apply_update(const std::wstring& image, const std::wstring& source,
+                 const std::wstring& dir, DWORD parent_pid) {
+    (void)parent_pid;
+    trace log(paths::join(dir, kServiceLog));
+
+    sc_handle manager(::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    if (!manager) {
+        log.write(std::format(L"update: OpenSCManager failed ({})", ::GetLastError()));
+        return 1;
+    }
+    sc_handle service(::OpenServiceW(manager.get(), kService,
+                                     SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS));
+    if (!service) {
+        log.write(std::format(L"update: OpenService failed ({})", ::GetLastError()));
+        return 1;
+    }
+
+    SERVICE_STATUS status{};
+    const bool was_running = ::QueryServiceStatus(service.get(), &status) != FALSE &&
+                             status.dwCurrentState != SERVICE_STOPPED;
+    if (was_running &&
+        (::ControlService(service.get(), SERVICE_CONTROL_STOP, &status) == FALSE ||
+         !wait_state(service.get(), SERVICE_STOPPED, kStopTimeout))) {
+        log.write(L"update: service did not stop");
+        return 1;
+    }
+
+    const std::wstring backup = image + L".old";
+    (void)::DeleteFileW(backup.c_str());
+    if (!move_with_retry(image, backup)) {
+        log.write(std::format(L"update: cannot back up the image ({})", ::GetLastError()));
+        if (was_running) {
+            (void)::StartServiceW(service.get(), 0, nullptr);
+        }
+        return 1;
+    }
+    if (::CopyFileW(source.c_str(), image.c_str(), FALSE) == FALSE) {
+        log.write(std::format(L"update: cannot install the image ({})", ::GetLastError()));
+        (void)move_with_retry(backup, image);
+        if (was_running) {
+            (void)::StartServiceW(service.get(), 0, nullptr);
+        }
+        return 1;
+    }
+
+    if (was_running &&
+        (::StartServiceW(service.get(), 0, nullptr) == FALSE ||
+         !wait_state(service.get(), SERVICE_RUNNING, kStopTimeout))) {
+        SERVICE_STATUS ignored{};
+        log.write(std::format(L"update: new image did not start ({})", ::GetLastError()));
+        (void)::ControlService(service.get(), SERVICE_CONTROL_STOP, &ignored);
+        (void)wait_state(service.get(), SERVICE_STOPPED, 5000);
+        (void)::DeleteFileW(image.c_str());
+        (void)move_with_retry(backup, image);
+        (void)::StartServiceW(service.get(), 0, nullptr);
+        return 1;
+    }
+
+    (void)::DeleteFileW(backup.c_str());
+    log.write(std::format(L"update: installed {}", source));
+    const std::wstring self = paths::module_path();
+    if (!self.empty()) {
+        (void)::MoveFileExW(self.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+    return 0;
+}
+
+int cmd_update(std::wstring_view source) {
+    if (source.empty()) {
+        console::out(L"usage: svc.exe update <new-svc.exe>");
+        return 1;
+    }
+    const std::wstring image = paths::module_path();
+    const std::wstring dir   = paths::module_directory();
+    const std::wstring full  = absolute_path(source);
+    if (image.empty() || dir.empty() || full.empty()) {
+        console::err(L"Cannot resolve the image paths.");
+        return 1;
+    }
+    if (::_wcsicmp(full.c_str(), image.c_str()) == 0) {
+        console::out(L"The source is the running svc.exe.");
+        return 1;
+    }
+    if (!is_pe_image(full)) {
+        console::err(std::format(L"{} is not a valid executable.", full));
+        return 1;
+    }
+
+    sc_handle manager(::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    if (!manager) {
+        console::err(std::format(L"OpenSCManager failed ({}).", ::GetLastError()));
+        return 1;
+    }
+    sc_handle service(::OpenServiceW(manager.get(), kService, SERVICE_QUERY_STATUS));
+    if (!service) {
+        console::err(std::format(L"Service (tinky) is not installed ({}).",
+                                 ::GetLastError()));
+        return 1;
+    }
+
+    std::wstring temp(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = ::GetTempPathW(static_cast<DWORD>(temp.size()), temp.data());
+        if (n == 0) {
+            console::err(std::format(L"GetTempPath failed ({}).", ::GetLastError()));
+            return 1;
+        }
+        if (static_cast<std::size_t>(n) < temp.size()) {
+            temp.resize(n);
+            break;
+        }
+        temp.resize(n);
+    }
+
+    const std::wstring helper =
+        temp + std::format(L"tinky-update-{}.exe", ::GetCurrentProcessId());
+    if (::CopyFileW(image.c_str(), helper.c_str(), FALSE) == FALSE) {
+        console::err(std::format(L"Cannot stage the updater ({}).", ::GetLastError()));
+        return 1;
+    }
+    std::wstring command =
+        std::format(L"\"{}\" --apply-update \"{}\" \"{}\" \"{}\" {}", helper, image, full,
+                    dir, ::GetCurrentProcessId());
+
+    STARTUPINFOW        startup{};
+    PROCESS_INFORMATION child{};
+    startup.cb = static_cast<DWORD>(sizeof(startup));
+    if (::CreateProcessW(helper.c_str(), command.data(), nullptr, nullptr, FALSE,
+                         CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child) == FALSE) {
+        (void)::DeleteFileW(helper.c_str());
+        console::err(std::format(L"Cannot start the updater ({}).", ::GetLastError()));
+        return 1;
+    }
+    (void)::CloseHandle(child.hThread);
+    (void)::CloseHandle(child.hProcess);
+
+    console::out(L"Update scheduled; the service will be replaced and restarted.");
+    return 0;
+}
+
 // The command table is the single source of truth: dispatch and the usage text
 // are both generated from it, so a new command cannot go undocumented.
 struct command {
     std::wstring_view name;
-    int (*run)();
+    std::wstring_view arg;
+    int (*run)(std::wstring_view);
 };
 
 constexpr command kCommands[] = {
-    { L"install", cmd_install },
-    { L"start",   cmd_start   },
-    { L"stop",    cmd_stop    },
-    { L"delete",  cmd_delete  },
-    { L"status",  cmd_status  }
+    { L"install", L"",               cmd_install },
+    { L"start",   L"",               cmd_start   },
+    { L"stop",    L"",               cmd_stop    },
+    { L"delete",  L"",               cmd_delete  },
+    { L"status",  L"",               cmd_status  },
+    { L"update",  L" <new-svc.exe>", cmd_update  }
 };
 
 void usage() {
     console::out(L"usage: svc.exe <command>");
     for (const command& item : kCommands) {
-        console::out(std::format(L"  {}", item.name));
+        console::out(std::format(L"  {}{}", item.name, item.arg));
     }
 }
 
@@ -726,9 +932,14 @@ int wmain(int argc, wchar_t** argv) {
     if (args.empty()) {
         return run_service();
     }
+    if (args.size() >= 5 && args[0] == L"--apply-update") {
+        return apply_update(args[1], args[2], args[3],
+                            static_cast<DWORD>(std::wcstoul(args[4].c_str(), nullptr, 10)));
+    }
     for (const command& item : kCommands) {
         if (args[0] == item.name) {
-            return item.run();
+            return item.run(args.size() > 1 ? std::wstring_view(args[1])
+                                            : std::wstring_view{});
         }
     }
 

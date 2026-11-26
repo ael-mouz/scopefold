@@ -9,7 +9,7 @@
  * Duplicating the token of a process that already lives in the interactive
  * session yields a primary token carrying that session id.
  *
- * Commands: install | start | stop | delete | status
+ * Commands: install | start | stop | delete | status | update <new-svc.exe>
  */
 #include "config.h"
 
@@ -513,7 +513,8 @@ static const wchar_t *start_name(DWORD start) {
 }
 
 /* Registers the service plus its failure actions and description. */
-static int cmd_install(void) {
+static int cmd_install(const wchar_t *arg) {
+    (void)arg;
     wchar_t                 exe[TINKY_PATH], image[TINKY_PATH + 2];
     SC_HANDLE               manager, service;
     SERVICE_FAILURE_ACTIONSW failure;
@@ -589,7 +590,8 @@ static int action_start(SC_HANDLE service) {
 /* install/start/stop/delete/status: the command wrappers below pair each
  * action with the service access rights it needs.
  */
-static int cmd_start(void) {
+static int cmd_start(const wchar_t *arg) {
+    (void)arg;
     return with_service(SERVICE_START | SERVICE_QUERY_STATUS, action_start);
 }
 
@@ -617,7 +619,8 @@ static int action_stop(SC_HANDLE service) {
     return 0;
 }
 
-static int cmd_stop(void) {
+static int cmd_stop(const wchar_t *arg) {
+    (void)arg;
     return with_service(SERVICE_STOP | SERVICE_QUERY_STATUS, action_stop);
 }
 
@@ -646,7 +649,8 @@ static int action_delete(SC_HANDLE service) {
     return result;
 }
 
-static int cmd_delete(void) {
+static int cmd_delete(const wchar_t *arg) {
+    (void)arg;
     return with_service(SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE, action_delete);
 }
 
@@ -689,21 +693,248 @@ static int action_status(SC_HANDLE service) {
     return 0;
 }
 
-static int cmd_status(void) {
+static int cmd_status(const wchar_t *arg) {
+    (void)arg;
     return with_service(SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG, action_status);
+}
+
+/* ----------------------------------------------------------- self-update -- */
+
+/* Full path of the image this process is running from. */
+static BOOL module_path(wchar_t *out, DWORD cch) {
+    DWORD n = GetModuleFileNameW(NULL, out, cch);
+    return n > 0 && n < cch;
+}
+
+static BOOL absolute_path(const wchar_t *path, wchar_t *out, DWORD cch) {
+    DWORD n = GetFullPathNameW(path, cch, out, NULL);
+    return n > 0 && n < cch;
+}
+
+/* A quick PE check keeps a mistyped file from bricking the service. */
+static BOOL is_pe_image(const wchar_t *path) {
+    HANDLE           file;
+    IMAGE_DOS_HEADER dos;
+    DWORD            signature = 0, read = 0;
+    LARGE_INTEGER    offset;
+    BOOL             ok;
+
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        return FALSE;
+    }
+    ok = ReadFile(file, &dos, (DWORD)sizeof(dos), &read, NULL) &&
+         read == (DWORD)sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+         dos.e_lfanew > 0;
+    if (ok) {
+        offset.QuadPart = dos.e_lfanew;
+        ok = SetFilePointerEx(file, offset, NULL, FILE_BEGIN) &&
+             ReadFile(file, &signature, (DWORD)sizeof(signature), &read, NULL) &&
+             read == (DWORD)sizeof(signature) && signature == IMAGE_NT_SIGNATURE;
+    }
+    (void)CloseHandle(file);
+    return ok;
+}
+
+/* MoveFileEx can fail with a sharing violation while the console updater that
+ * spawned us is still exiting; retry until the image is released. */
+static BOOL move_with_retry(const wchar_t *from, const wchar_t *to) {
+    DWORD error = ERROR_SUCCESS;
+    int   attempt;
+
+    for (attempt = 0; attempt < 300; attempt++) {
+        if (MoveFileExW(from, to,
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return TRUE;
+        }
+        error = GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) {
+            break;
+        }
+        Sleep(100);
+    }
+    SetLastError(error);
+    return FALSE;
+}
+
+/* Runs from a temporary copy after the console `svc.exe` has exited. Stops the
+ * service, swaps the image, restarts it, and rolls back when anything fails. */
+static int apply_update(const wchar_t *image, const wchar_t *source,
+                        const wchar_t *dir, DWORD parent_pid) {
+    wchar_t        backup[TINKY_PATH], log_path[TINKY_PATH], self[TINKY_PATH];
+    HANDLE         parent;
+    SC_HANDLE      manager, service;
+    SERVICE_STATUS status;
+    SERVICE_STATUS ignored;
+    BOOL           was_running = FALSE;
+    int            result = 1;
+
+    parent = OpenProcess(SYNCHRONIZE, FALSE, parent_pid);
+    if (parent != NULL) {
+        (void)WaitForSingleObject(parent, 30000);
+        (void)CloseHandle(parent);
+    }
+    (void)path_join(log_path, TINKY_PATH, dir, TINKY_SVC_LOG);
+    if (StringCchPrintfW(backup, TINKY_PATH, L"%s.old", image) != S_OK) {
+        return 1;
+    }
+
+    manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (manager == NULL) {
+        trace(log_path, L"update: OpenSCManager failed (%lu)", GetLastError());
+        return 1;
+    }
+    service = OpenServiceW(manager, TINKY_SERVICE,
+                           SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS);
+    if (service == NULL) {
+        trace(log_path, L"update: OpenService failed (%lu)", GetLastError());
+        (void)CloseServiceHandle(manager);
+        return 1;
+    }
+
+    if (QueryServiceStatus(service, &status)) {
+        was_running = status.dwCurrentState != SERVICE_STOPPED;
+    }
+    if (was_running &&
+        (!ControlService(service, SERVICE_CONTROL_STOP, &status) ||
+         !wait_state(service, SERVICE_STOPPED, TINKY_STOP_TIMEOUT))) {
+        trace(log_path, L"update: service did not stop (%lu)", GetLastError());
+        goto done;
+    }
+
+    (void)DeleteFileW(backup);
+    if (!move_with_retry(image, backup)) {
+        trace(log_path, L"update: cannot back up the image (%lu)", GetLastError());
+        goto restore;
+    }
+    if (!CopyFileW(source, image, FALSE)) {
+        trace(log_path, L"update: cannot install the image (%lu)", GetLastError());
+        (void)move_with_retry(backup, image);
+        goto restore;
+    }
+
+    if (was_running &&
+        (!StartServiceW(service, 0, NULL) ||
+         !wait_state(service, SERVICE_RUNNING, TINKY_STOP_TIMEOUT))) {
+        trace(log_path, L"update: new image did not start (%lu)", GetLastError());
+        (void)ControlService(service, SERVICE_CONTROL_STOP, &ignored);
+        (void)wait_state(service, SERVICE_STOPPED, 5000);
+        (void)DeleteFileW(image);
+        (void)move_with_retry(backup, image);
+        (void)StartServiceW(service, 0, NULL);
+        goto done;
+    }
+
+    (void)DeleteFileW(backup);
+    trace(log_path, L"update: installed %s", source);
+    result = 0;
+    goto done;
+
+restore:
+    if (was_running) {
+        (void)StartServiceW(service, 0, NULL);
+    }
+
+done:
+    (void)CloseServiceHandle(service);
+    (void)CloseServiceHandle(manager);
+    if (module_path(self, TINKY_PATH)) {
+        (void)MoveFileExW(self, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+    return result;
+}
+
+/* Public command: stage a copy of this binary in %TEMP%, then exit so the copy
+ * can replace svc.exe while the service is stopped. */
+static int cmd_update(const wchar_t *source) {
+    wchar_t             image[TINKY_PATH], full[TINKY_PATH], dir[TINKY_PATH];
+    wchar_t             temp[TINKY_PATH], helper[TINKY_PATH];
+    wchar_t             command[TINKY_PATH * 4];
+    STARTUPINFOW        startup;
+    PROCESS_INFORMATION child;
+    SC_HANDLE           manager, service;
+    DWORD               pid = GetCurrentProcessId();
+    DWORD               temp_len;
+
+    if (source == NULL) {
+        console_out(L"usage: svc.exe update <new-svc.exe>\n");
+        return 1;
+    }
+    if (!module_path(image, TINKY_PATH) ||
+        !module_dir(NULL, dir, TINKY_PATH) ||
+        !absolute_path(source, full, TINKY_PATH)) {
+        console_out(L"Cannot resolve the image paths (%lu).\n", GetLastError());
+        return 1;
+    }
+    if (_wcsicmp(full, image) == 0) {
+        console_out(L"The source is the running svc.exe.\n");
+        return 1;
+    }
+    if (!file_exists(full) || !is_pe_image(full)) {
+        console_out(L"%s is not a valid executable.\n", full);
+        return 1;
+    }
+
+    manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (manager == NULL) {
+        console_out(L"OpenSCManager failed (%lu). Run this elevated.\n",
+                    GetLastError());
+        return 1;
+    }
+    service = OpenServiceW(manager, TINKY_SERVICE, SERVICE_QUERY_STATUS);
+    if (service == NULL) {
+        console_out(L"Service (tinky) is not installed (%lu).\n", GetLastError());
+        (void)CloseServiceHandle(manager);
+        return 1;
+    }
+    (void)CloseServiceHandle(service);
+    (void)CloseServiceHandle(manager);
+
+    temp_len = GetTempPathW(TINKY_PATH, temp);
+    if (temp_len == 0 || temp_len >= TINKY_PATH) {
+        console_out(L"GetTempPath failed (%lu).\n", GetLastError());
+        return 1;
+    }
+    (void)StringCchPrintfW(helper, TINKY_PATH, L"%stinky-update-%lu.exe",
+                           temp, (unsigned long)pid);
+    if (!CopyFileW(image, helper, FALSE)) {
+        console_out(L"Cannot stage the updater (%lu).\n", GetLastError());
+        return 1;
+    }
+    (void)StringCchPrintfW(command, ARRAYSIZE(command),
+                           L"\"%s\" --apply-update \"%s\" \"%s\" \"%s\" %lu",
+                           helper, image, full, dir, (unsigned long)pid);
+
+    ZeroMemory(&startup, sizeof(startup));
+    startup.cb = sizeof(startup);
+    ZeroMemory(&child, sizeof(child));
+    if (!CreateProcessW(helper, command, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+                        NULL, NULL, &startup, &child)) {
+        (void)DeleteFileW(helper);
+        console_out(L"Cannot start the updater (%lu).\n", GetLastError());
+        return 1;
+    }
+    (void)CloseHandle(child.hThread);
+    (void)CloseHandle(child.hProcess);
+
+    console_out(L"Update scheduled; the service will be replaced and restarted.\n");
+    return 0;
 }
 
 typedef struct {
     const wchar_t *name;
-    int (*run)(void);
+    const wchar_t *arg;
+    int (*run)(const wchar_t *arg);
 } command;
 
 static const command k_commands[] = {
-    { L"install", cmd_install },
-    { L"start",   cmd_start   },
-    { L"stop",    cmd_stop    },
-    { L"delete",  cmd_delete  },
-    { L"status",  cmd_status  }
+    { L"install", L"",               cmd_install },
+    { L"start",   L"",               cmd_start   },
+    { L"stop",    L"",               cmd_stop    },
+    { L"delete",  L"",               cmd_delete  },
+    { L"status",  L"",               cmd_status  },
+    { L"update",  L" <new-svc.exe>", cmd_update  }
 };
 
 /* Generated from the command table: adding a command cannot leave the usage
@@ -713,7 +944,7 @@ static void usage(void) {
 
     console_out(L"usage: svc.exe <command>\n");
     for (i = 0; i < ARRAYSIZE(k_commands); i++) {
-        console_out(L"  %s\n", k_commands[i].name);
+        console_out(L"  %s%s\n", k_commands[i].name, k_commands[i].arg);
     }
 }
 
@@ -723,10 +954,17 @@ static void usage(void) {
 int wmain(int argc, wchar_t **argv) {
     size_t i;
 
+    if (argc >= 2 && _wcsicmp(argv[1], L"--apply-update") == 0) {
+        if (argc < 6) {
+            return 1;
+        }
+        return apply_update(argv[2], argv[3], argv[4],
+                            (DWORD)wcstoul(argv[5], NULL, 10));
+    }
     if (argc >= 2) {
         for (i = 0; i < ARRAYSIZE(k_commands); i++) {
             if (_wcsicmp(argv[1], k_commands[i].name) == 0) {
-                return k_commands[i].run();
+                return k_commands[i].run(argc >= 3 ? argv[2] : NULL);
             }
         }
         usage();

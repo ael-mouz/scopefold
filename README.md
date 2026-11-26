@@ -84,11 +84,11 @@ keylogger is killed when the service is removed; `WH_KEYBOARD_LL` hook,
 foreground process tracking, and a locale-aware, human-readable log.
 
 Bonuses that are ordinary engineering: live configuration reload, runtime
-payload hot-swap, application/user/window-title filtering, clipboard capture,
-optional JSON-lines logging, three-deep log rotation, job-object lifetime, SCM
-failure actions, respawn of a crashed payload, graceful flush on stop, and a
-`status` command that reports the service PID, start type, image path and
-payload PID.
+payload hot-swap and in-place service update, application/user/window-title
+filtering, clipboard capture, optional JSON-lines logging, three-deep log
+rotation, job-object lifetime, SCM failure actions, respawn of a crashed
+payload, graceful flush on stop, and a `status` command that reports the
+service PID, start type, image path and payload PID.
 
 Not implemented, in both trees: hiding the service from `sc` / `tasklist`,
 password-mask capture, screen/microphone logging, and a remote shell. Those
@@ -100,8 +100,9 @@ channel.
 - **One key table.** Every key logged as a token — modifiers, `[ENTER]`, `[F5]` —
   is a row with a `kind` field. C looks it up with `find_key`, C++ with
   `std::ranges::find`. Adding a key is one line.
-- **One command table.** `install` / `start` / `stop` / `delete` / `status` are
-  `{name, handler}` rows, and the usage text is generated from the same table.
+- **One command table.** `install` / `start` / `stop` / `delete` / `status` /
+  `update` are `{name, arg, handler}` rows, and the usage text is generated from
+  the same table.
 - **One open/close path.** `with_service()` — a function pointer in C, a template
   taking a lambda in C++ — owns the SCM handles and the error reporting.
 - **Named limits.** `TINKY_FLUSH_MIN` / `TINKY_RESTART_MAX` and friends instead
@@ -114,9 +115,9 @@ channel.
 | | C | C++ |
 |---|---|---|
 | Source files | 7 | 7 |
-| Total lines | 2 334 | 2 402 |
-| Lines that are code | 1 824 | 1 941 |
-| `svc.exe` | 154 624 B | 419 840 B |
+| Total lines | 2 572 | 2 613 |
+| Lines that are code | 2 031 | 2 134 |
+| `svc.exe` | 158 720 B | 429 568 B |
 | `winkey.exe` | 158 720 B | 430 592 B |
 | Assertions | 41 | 41 |
 | `/wd` suppressions | 6 | 8 |
@@ -151,16 +152,13 @@ vendored here: the build environment has no vcpkg or nuget. Dropping
 Verified for **both** trees: clean `/Wall /WX` build with NMAKE, all 41
 configuration assertions green, capture pipeline green through
 `winkey.exe --self-test` in both text and JSON modes, live ini reload observed,
-singleton enforced, three-deep log rotation (C++ test), generated usage text. The
-clipboard listener and the richer `status` output compile in both trees but need
-an interactive desktop and an installed service respectively, so the self-test
-does not exercise them.
+singleton enforced, three-deep log rotation (C++ test), generated usage text, and
+an elevated Windows 11 VM cycle covering `install`, `start`, `status`, `stop`,
+`update` (with the service both running and stopped) and `delete`.
 
-Not verifiable without an elevated interactive session, for both: **live
-keyboard hook delivery** and **service install/start/stop/delete**. This
-development session is low integrity with no `explorer.exe`, and installing a
-service needs elevation. One elevated cycle on the Windows 10+ VM closes that
-gap.
+Not verified in the VM: **live keyboard hook delivery** — the payload starts, but
+no interactive user typed into it, and UIPI is still a factor. One real typing
+cycle on the VM closes that gap.
 
 ## Development VM
 
