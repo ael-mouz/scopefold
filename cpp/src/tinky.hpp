@@ -148,6 +148,11 @@ SYSTEMTIME   local_now();
 // Replaces control characters so a window title cannot break the log layout.
 void sanitize_in_place(std::wstring& text);
 
+// JSON-lines helpers: the escaped text has no surrounding quotes, and the
+// timestamp is locale-independent (JSON needs a stable date format).
+std::wstring json_escape(std::wstring_view text);
+std::wstring json_timestamp(const SYSTEMTIME& when);
+
 }  // namespace text
 
 // ------------------------------------------------------------------ paths --

@@ -5,6 +5,7 @@
 //   text::format_date / time     locale-formatted timestamp parts
 //   text::local_now              GetLocalTime in a value
 //   text::sanitize_in_place      strip control characters from titles
+//   text::json_escape / timestamp  stable, escaped JSON-lines values
 //   paths::module_path/dir       where this exe lives; everything resolves from it
 //   paths::join / file_name      std::filesystem wrappers
 //   paths::exists/ensure_*       idempotent directory creation
@@ -86,6 +87,35 @@ void sanitize_in_place(std::wstring& text) {
             ch = L' ';
         }
     }
+}
+
+std::wstring json_escape(std::wstring_view source) {
+    std::wstring result;
+    result.reserve(source.size() + 8);
+    for (const wchar_t ch : source) {
+        switch (ch) {
+        case L'"':  result += L"\\\""; break;
+        case L'\\': result += L"\\\\"; break;
+        case L'\b': result += L"\\b";  break;
+        case L'\f': result += L"\\f";  break;
+        case L'\n': result += L"\\n";  break;
+        case L'\r': result += L"\\r";  break;
+        case L'\t': result += L"\\t";  break;
+        default:
+            if (static_cast<unsigned>(ch) < 0x20) {
+                result += std::format(L"\\u{:04x}", static_cast<unsigned>(ch));
+            } else {
+                result.push_back(ch);
+            }
+            break;
+        }
+    }
+    return result;
+}
+
+std::wstring json_timestamp(const SYSTEMTIME& when) {
+    return std::format(L"{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", when.wYear, when.wMonth,
+                       when.wDay, when.wHour, when.wMinute, when.wSecond);
 }
 
 }  // namespace text

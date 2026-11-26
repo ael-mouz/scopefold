@@ -6,8 +6,9 @@
 //   profile_number    strict decimal or fallback
 //   split_list        comma separated -> vector, items trimmed
 //   iequals/contains  case-insensitive filter lookup
+//   contains_substring  case-insensitive substring lookup for window titles
 //   clamp_number      range clamp, with the ranges declared just above
-//   config::defaults / load / ignores_process / ignores_user
+//   config::defaults / load / ignores_* / title_allowed
 #include "config.hpp"
 
 #include "tinky.hpp"
@@ -102,6 +103,22 @@ bool contains(const std::vector<std::wstring>& items, std::wstring_view name) {
                        [name](const std::wstring& item) { return iequals(item, name); });
 }
 
+bool contains_substring(const std::vector<std::wstring>& items, std::wstring_view value) {
+    return std::any_of(items.begin(), items.end(), [value](const std::wstring& item) {
+        if (item.empty() || item.size() > value.size()) {
+            return false;
+        }
+        for (std::size_t offset = 0; offset + item.size() <= value.size(); ++offset) {
+            if (::CompareStringOrdinal(value.data() + offset, static_cast<int>(item.size()),
+                                       item.data(), static_cast<int>(item.size()),
+                                       TRUE) == CSTR_EQUAL) {
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
 DWORD clamp_number(DWORD value, DWORD low, DWORD high) {
     return value < low ? low : (value > high ? high : value);
 }
@@ -124,6 +141,13 @@ bool config::ignores_process(std::wstring_view name) const {
 
 bool config::ignores_user(std::wstring_view name) const {
     return contains(ignore_users, name);
+}
+
+bool config::title_allowed(std::wstring_view title) const {
+    if (!only_titles.empty() && !contains_substring(only_titles, title)) {
+        return false;
+    }
+    return !contains_substring(ignore_titles, title);
 }
 
 config config::defaults(const std::wstring& base_directory) {
@@ -161,6 +185,15 @@ config config::load(const std::wstring& ini_path) {
     }
     if (const auto value = profile_string(ini_path, L"filter", L"ignore_users")) {
         cfg.ignore_users = split_list(*value);
+    }
+    if (const auto value = profile_string(ini_path, L"filter", L"ignore_titles")) {
+        cfg.ignore_titles = split_list(*value);
+    }
+    if (const auto value = profile_string(ini_path, L"filter", L"only_titles")) {
+        cfg.only_titles = split_list(*value);
+    }
+    if (const auto value = profile_string(ini_path, L"logging", L"format")) {
+        cfg.json_output = iequals(trim(*value), L"json");
     }
     cfg.hot_update = profile_number(ini_path, L"service", L"hot_update", 1) != 0;
     cfg.capture_modifiers = profile_number(ini_path, L"keys", L"capture_modifiers", 1) != 0;

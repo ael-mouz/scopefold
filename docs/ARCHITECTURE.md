@@ -177,9 +177,11 @@ window for as long as it stays focused, even if that window renames itself
 when the window gained focus.
 
 `context_refresh` is also where the filters are applied: if the image name is in
-`ignore_processes`, or the account in `ignore_users`, the key is dropped until
-the window changes again. The account lookup only happens when `ignore_users`
-is actually configured.
+`ignore_processes`, the account in `ignore_users`, or the sanitized title fails
+`title_allowed`, the key is dropped until the window changes again. Title
+entries are case-insensitive substrings: `only_titles` restricts capture to a
+set of windows, `ignore_titles` vetoes matching ones, and the deny list wins.
+The account lookup only happens when `ignore_users` is actually configured.
 
 ### 6.3 Conversion
 
@@ -249,7 +251,24 @@ Two rules keep the two streams consistent:
 A snapshot is capped at 16 384 characters before conversion, so one large copy
 cannot exhaust memory or push the log far past its size budget.
 
-### 6.6 Shutdown
+### 6.6 Text and JSON output
+
+The default format stays locale-aware and human-readable, as the subject asks:
+`GetDateFormatEx` / `GetTimeFormatEx` produce the user's date and time, and the
+foreground thread's keyboard layout decides each character. Setting
+`format=json` adds an alternative line-oriented format:
+
+```json
+{"ts":"2026-11-26T13:08:05","type":"keys","title":"Untitled - Notepad","process":"notepad.exe","pid":1234,"text":"hello[ENTER]"}
+```
+
+The timestamp is ISO 8601 instead of locale-formatted, because JSON consumers
+need a stable format. Every string value is escaped for quotes, backslashes and
+control characters; the C writer emits long values in chunks so a maximum-size
+clipboard copy never needs a giant stack buffer. Clipboard records use
+`"type":"clipboard"` and pass through the same filters as keystrokes.
+
+### 6.7 Shutdown
 
 `svc.exe` signals `Global\TinkyStopRequest` and waits 1.5 s before resorting to
 `TerminateJobObject`. `winkey.exe` watches that event on a small thread and

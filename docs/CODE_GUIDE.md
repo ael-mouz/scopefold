@@ -97,6 +97,9 @@ Tunables (an enum, so defaults and clamps cannot drift apart):
 | `BOOL module_dir(module, out, cch)` | `GetModuleFileNameW` then `PathCchRemoveFileSpec`. Everything else in both binaries is resolved relative to this. |
 | `BOOL path_join(out, cch, dir, name)` | `PathCchCombineEx` with `PATHCCH_ALLOW_LONG_PATHS`; handles `C:\`, UNC and trailing separators. |
 | `BOOL append_text(path, text)` | Converts to UTF-8, opens with `FILE_APPEND_DATA`/`OPEN_ALWAYS`, writes, closes. Returns FALSE without throwing when the file cannot be opened. |
+| `BOOL json_escape(out, cch, text)` | Escapes a short string as JSON string contents (no quotes): quotes, backslashes, common control characters and `\uXXXX` for other controls. |
+| `BOOL append_json_string(path, text)` | Same escaping, streamed through `append_text` in 128-character chunks and wrapped in quotes. A maximum-size clipboard snapshot never needs a giant buffer. |
+| `void json_timestamp(out, cch, when)` | Locale-independent ISO 8601 timestamp for JSON records. |
 | `void console_write(stream, text)` | `WriteConsoleW` when attached to a console, otherwise UTF-8 bytes on the redirected handle. This is why `svc.exe status > file` is readable. |
 | `void console_vwrite(stream, fmt, args)` | Formats into a stack buffer with `StringCchVPrintfW`, then `console_write`. |
 | `void console_out(fmt, ...)` / `console_err(fmt, ...)` | Wrappers over `console_vwrite` for stdout / stderr. |
@@ -122,8 +125,11 @@ typedef struct tinky_config {
     DWORD   restart_ms;                   /* payload respawn delay           */
     BOOL    hot_update;                   /* restart payload when replaced   */
     BOOL    capture_modifiers;            /* log [SHIFT] when pressed alone  */
+    BOOL    json_output;                  /* JSON lines instead of text      */
     wchar_t ignore_processes[TINKY_LIST]; /* comma separated, may be empty   */
     wchar_t ignore_users[TINKY_LIST];
+    wchar_t ignore_titles[TINKY_LIST];    /* title substrings to skip        */
+    wchar_t only_titles[TINKY_LIST];      /* when set, capture only these    */
 } tinky_config;
 ```
 
@@ -135,21 +141,26 @@ typedef struct tinky_config {
 | `static DWORD ini_num(ini, section, key, fallback)` | `ini_str` then `wcstoul` with an end pointer. Trailing garbage, empty values and overflow all fall back. |
 | `static DWORD clamp_num(v, low, high)` | Range clamp used for every numeric key. |
 | `BOOL list_has(list, item)` | Case-insensitive membership over a comma separated list. Trims spaces and tabs **by moving the item bounds**, not by copying, so a long list is never truncated and no scratch buffer is needed. |
+| `BOOL list_contains(list, item)` | Same scan, but each entry is matched as a substring of `item` — used for window titles. |
+| `BOOL title_allowed(cfg, title)` | `only_titles` restricts capture when non-empty; `ignore_titles` always vetoes. Both use `list_contains`. |
 | `void config_load(cfg, ini, base)` | Zeroes the struct, installs the defaults, and if the ini exists, overrides from it, clamping every number. A missing ini is not an error. |
 
 ### How a load proceeds
 
 ```
 config_load
-   defaults        path = <base>\winkey.log, 1 MiB, 2 s, 3 s, hot on, capture on,
+   defaults        path = <base>\winkey.log, 1 MiB, 2 s, 3 s, hot on, capture on, text format, no title filters,
                    ignore_processes = "svc.exe,winkey.exe"
    ini exists?     no  -> return defaults
    [logging] path          (empty means "keep the default")
    [logging] max_size_kb   clamped 0 .. 1 MiB
    [logging] flush_ms      clamped 250 .. 60 000
+   [logging] format        "json" enables JSON lines; anything else is text
    [service] restart_delay_ms  clamped 500 .. 60 000
    [filter]  ignore_processes  (present-but-empty clears)
    [filter]  ignore_users
+   [filter]  ignore_titles     (substrings, deny wins)
+   [filter]  only_titles       (substrings, empty allows all)
    [service] hot_update        (0 disables)
    [keys]    capture_modifiers (0 disables)
 ```
@@ -194,9 +205,11 @@ Timings: `TINKY_STOP_TIMEOUT` 10 s, `TINKY_SESSION_POLL` 3 s,
 | `with_service(access, action)` | Opens the SCM, opens the service, runs `action(handle)`, closes both exactly once. All five commands go through it. |
 | `wait_state(service, wanted, timeout)` | Polls `QueryServiceStatus` every 200 ms. |
 | `kill_orphans(payload)` | Terminates `winkey.exe` processes whose full image path equals the payload. The job covers the normal case; this sweeps stragglers from older runs. |
+| `payload_pid()` | Read-only Toolhelp scan for a `winkey.exe` whose full image path equals the payload; used by `status`. |
+| `state_name(state)` / `start_name(start)` | Tables/switch that turn SCM numeric values into display strings. |
 | `cmd_install()` | Quotes the current exe path, `CreateServiceW(... SERVICE_AUTO_START ..., L"LocalSystem")`, sets failure actions (restart 5 s, restart 10 s, none) and a description. |
-| `action_start` / `action_stop` / `action_delete` / `action_status` | The actual command bodies, each taking an already-open service handle. |
-| `cmd_start` / `cmd_stop` / `cmd_delete` / `cmd_status` | One line each: pair the action with the access rights it needs. |
+| `action_start` / `action_stop` / `action_delete` / `action_status` | The actual command bodies, each taking an already-open service handle. `action_status` uses `QueryServiceStatusEx` for the PID, `QueryServiceConfigW` for start type and image path, then `payload_pid()` for keylogger health. |
+| `cmd_start` / `cmd_stop` / `cmd_delete` / `cmd_status` | One line each: pair the action with the access rights it needs. `status` asks for `SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG`. |
 | `usage()` | Prints the command list **generated from** `k_commands`. |
 
 ### `supervise()` — the heart of the service
@@ -285,7 +298,7 @@ context attached.
 | `keyboard_hook(code, wparam, lparam)` | `WH_KEYBOARD_LL` callback. On `HC_ACTION` + `WM_KEYDOWN`/`WM_SYSKEYDOWN` calls `handle_key`, then `CallNextHookEx`. |
 | `handle_key(info)` | One key down: skip `VK_PROCESSKEY`, apply the filters, look the key up in `k_keys`, otherwise handle F-keys, then Ctrl/Alt combos, then convert to text. |
 | `muted()` | Reads `GetForegroundWindow`; if it differs from the cached one, flushes the current block **first** and refreshes the context. Returns the cached "filtered?" flag. |
-| `refresh_context(fg)` | The expensive path, once per window switch: title, process name, and (only when a user filter exists) the owning account. Computes `muted`. |
+| `refresh_context(fg)` | The expensive path, once per window switch: title, process name, and (only when a user filter exists) the owning account. Computes `muted`, including `title_allowed`. |
 | `process_name(pid, out, cch)` | `OpenProcess` + `QueryFullProcessImageNameW` + basename. |
 | `account_name(pid, out, cch)` | `OpenProcessToken(TOKEN_QUERY)` + `GetTokenInformation(TokenUser)` + `LookupAccountSidW`. |
 | `find_key(vk)` | Linear scan of `k_keys`. |
@@ -294,10 +307,11 @@ context attached.
 | `append(text)` | Appends to `g_current`, flushing first when the buffer would overflow; records `g_last_input`. |
 | `flush_current()` | If the block has text: drop the oldest queue entry when full, copy the block plus the current context into the ring. **Memory only.** |
 | `write_queue()` | Drains the ring through `write_block`. |
-| `write_block(item)` | Formats the header (locale date/time, title, process, pid), rotates if needed, appends header + text + CRLF. Called from the timer, never the hook. |
+| `write_block(item)` | Rotates if needed, then either formats the locale header + text + CRLF or, with `format=json`, calls `write_json_record`. Called from the timer, never the hook. |
+| `write_json_record(when, type, title, process, pid, text)` | Appends one escaped JSON object with an ISO 8601 timestamp. Long strings are streamed through `append_json_string`. |
 | `rotate_if_needed()` | Rotates the log through `.1`, `.2` and `.3` when it exceeds `max_kb`; `.3` is deleted. |
-| `handle_clipboard(window)` | `WM_CLIPBOARDUPDATE` handler: opens the clipboard (three attempts), converts `CF_UNICODETEXT` to UTF-8, caps it at 16 384 characters and calls `write_clipboard`. |
-| `write_clipboard(text)` | Flushes the pending keystroke block, refreshes the context, drops the entry when filtered, then appends the `[CLIPBOARD]:` block. |
+| `handle_clipboard(window)` | `WM_CLIPBOARDUPDATE` handler: opens the clipboard (three attempts), reads `CF_UNICODETEXT`, caps it at 16 384 characters and hands the wide text to `write_clipboard`. |
+| `write_clipboard(text)` | Flushes the pending keystroke block, refreshes the context, drops the entry when filtered, then appends a `[CLIPBOARD]:` block or a JSON record with `"type":"clipboard"`. |
 | `flush_interval()` | `max(flush_ms / 2, 250)`; the timer ticks at half the idle threshold so the observed latency is not doubled. |
 | `reload()` | If `tinky.ini`'s mtime changed: reload the config, create the new log directory, invalidate the context cache, re-arm the timer. |
 | `window_proc(...)` | `WM_TIMER` -> idle check then `write_queue()`; reload timer -> `reload()`; `WM_CLOSE` -> destroy; `WM_DESTROY` -> flush and quit. |

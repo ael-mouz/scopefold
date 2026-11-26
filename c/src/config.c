@@ -93,11 +93,62 @@ BOOL list_has(const wchar_t *list, const wchar_t *item) {
     return FALSE;
 }
 
+/* Case-insensitive substring test over a comma separated list. Empty tokens
+ * match nothing, so `ignore_titles=,` cannot accidentally mute everything. */
+BOOL list_contains(const wchar_t *list, const wchar_t *item) {
+    const size_t   item_len = (item != NULL) ? wcslen(item) : 0;
+    const wchar_t *cursor;
+
+    if (list == NULL || item == NULL || item_len == 0) {
+        return FALSE;
+    }
+    cursor = list;
+    while (*cursor != L'\0') {
+        const wchar_t *comma = wcschr(cursor, L',');
+        const wchar_t *stop = (comma != NULL) ? comma : cursor + wcslen(cursor);
+        const wchar_t *first = cursor;
+        const wchar_t *last = stop;
+        size_t        token_len, offset;
+
+        while (first < last && (*first == L' ' || *first == L'\t')) {
+            first++;
+        }
+        while (last > first && (last[-1] == L' ' || last[-1] == L'\t')) {
+            last--;
+        }
+        token_len = (size_t)(last - first);
+        if (token_len > 0 && token_len <= item_len) {
+            for (offset = 0; offset + token_len <= item_len; offset++) {
+                if (_wcsnicmp(first, item + offset, token_len) == 0) {
+                    return TRUE;
+                }
+            }
+        }
+        if (comma == NULL) {
+            break;
+        }
+        cursor = comma + 1;
+    }
+    return FALSE;
+}
+
+/* An allow list restricts capture to matching titles; a deny list always wins. */
+BOOL title_allowed(const tinky_config *cfg, const wchar_t *title) {
+    if (cfg == NULL) {
+        return TRUE;
+    }
+    if (cfg->only_titles[0] != L'\0' && !list_contains(cfg->only_titles, title)) {
+        return FALSE;
+    }
+    return !list_contains(cfg->ignore_titles, title);
+}
+
 /* Builds the configuration: defaults first, then the ini, then clamping.
  * A missing ini leaves the defaults, which is the documented behaviour.
  */
 void config_load(tinky_config *cfg, const wchar_t *ini, const wchar_t *base) {
     wchar_t value[TINKY_LIST];
+    wchar_t format[32];
 
     ZeroMemory(cfg, sizeof(*cfg));
     (void)path_join(cfg->path, TINKY_PATH, base, TINKY_LOG);
@@ -106,6 +157,7 @@ void config_load(tinky_config *cfg, const wchar_t *ini, const wchar_t *base) {
     cfg->restart_ms        = TINKY_RESTART_DEFAULT;
     cfg->hot_update        = TRUE;
     cfg->capture_modifiers = TRUE;
+    cfg->json_output       = FALSE;
     (void)StringCchCopyW(cfg->ignore_processes, TINKY_LIST, L"svc.exe,winkey.exe");
 
     if (!file_exists(ini)) {
@@ -125,6 +177,15 @@ void config_load(tinky_config *cfg, const wchar_t *ini, const wchar_t *base) {
     }
     if (ini_str(ini, L"filter", L"ignore_users", value, TINKY_LIST)) {
         (void)StringCchCopyW(cfg->ignore_users, TINKY_LIST, value);
+    }
+    if (ini_str(ini, L"filter", L"ignore_titles", value, TINKY_LIST)) {
+        (void)StringCchCopyW(cfg->ignore_titles, TINKY_LIST, value);
+    }
+    if (ini_str(ini, L"filter", L"only_titles", value, TINKY_LIST)) {
+        (void)StringCchCopyW(cfg->only_titles, TINKY_LIST, value);
+    }
+    if (ini_str(ini, L"logging", L"format", format, ARRAYSIZE(format))) {
+        cfg->json_output = _wcsicmp(format, L"json") == 0;
     }
     cfg->hot_update        = ini_num(ini, L"service", L"hot_update", 1) != 0;
     cfg->capture_modifiers = ini_num(ini, L"keys", L"capture_modifiers", 1) != 0;

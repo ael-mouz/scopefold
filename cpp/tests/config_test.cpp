@@ -49,6 +49,32 @@ void test_lists() {
     check(!cfg.ignores_process(L"anything.exe"), "empty list matches nothing");
 }
 
+void test_title_filters() {
+    std::printf("window title filters\n");
+
+    const config cfg = [] {
+        config value;
+        value.ignore_titles = { L"Vault", L"Password" };
+        value.only_titles = { L"Notepad", L"Code" };
+        return value;
+    }();
+    check(cfg.title_allowed(L"Untitled - Notepad"), "an allowed title is captured");
+    check(!cfg.title_allowed(L"Chrome"), "a title outside the allow list is skipped");
+    check(!cfg.title_allowed(L"Vault - Notepad"), "the deny list wins over the allow list");
+
+    const config unrestricted;
+    check(unrestricted.title_allowed(L"anything"), "empty lists impose no title rule");
+}
+
+void test_json() {
+    std::printf("JSON escaping\n");
+    check(text::json_escape(L"a\"b\\c\n\x01") == L"a\\\"b\\\\c\\n\\u0001",
+          "quotes, backslashes and control characters are escaped");
+    check(text::json_timestamp(SYSTEMTIME{ 2026, 11, 0, 26, 13, 8, 5, 0 }) ==
+              L"2026-11-26T13:08:05",
+          "timestamps use a locale-independent format");
+}
+
 void test_defaults() {
     std::printf("defaults\n");
 
@@ -60,6 +86,8 @@ void test_defaults() {
     check(cfg.restart_delay_ms == 3000u, "restart delay defaults to 3 s");
     check(cfg.ignores_process(L"winkey.exe"), "the keylogger ignores itself by default");
     check(!cfg.ignores_process(L"explorer.exe"), "other applications are logged by default");
+    check(!cfg.json_output, "the human-readable format is the default");
+    check(cfg.ignore_titles.empty() && cfg.only_titles.empty(), "no title filter by default");
 }
 
 void test_load() {
@@ -74,6 +102,9 @@ void test_load() {
     (void)::WritePrivateProfileStringW(L"logging", L"path", L"C:\\logs\\custom.log", ini.c_str());
     (void)::WritePrivateProfileStringW(L"filter", L"ignore_processes",
                                        L"Alpha.exe , Beta.exe", ini.c_str());
+    (void)::WritePrivateProfileStringW(L"filter", L"ignore_titles", L"Vault", ini.c_str());
+    (void)::WritePrivateProfileStringW(L"filter", L"only_titles", L"Notepad", ini.c_str());
+    (void)::WritePrivateProfileStringW(L"logging", L"format", L"json", ini.c_str());
     (void)::WritePrivateProfileStringW(L"service", L"hot_update", L"0", ini.c_str());
 
     const config cfg = config::load(ini);
@@ -83,6 +114,10 @@ void test_load() {
     check(!cfg.hot_update, "boolean 0 maps to false");
     check(cfg.ignores_process(L"beta.exe"), "loaded process filter works");
     check(cfg.ignores_process(L"alpha.exe"), "loaded list is trimmed and split");
+    check(cfg.json_output, "format=json enables JSON lines");
+    check(cfg.title_allowed(L"Untitled - Notepad"), "loaded allow list matches a title");
+    check(!cfg.title_allowed(L"Chrome"), "loaded allow list restricts capture");
+    check(!cfg.title_allowed(L"Secret Vault"), "loaded deny list wins");
 
     (void)::DeleteFileW(ini.c_str());
 }
@@ -149,6 +184,8 @@ int wmain() {
     std::printf("Tinky Winky tests (C++)\n\n");
 
     test_lists();
+    test_title_filters();
+    test_json();
     test_defaults();
     test_load();
     test_empty_and_clamps();

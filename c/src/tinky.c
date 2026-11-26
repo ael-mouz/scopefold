@@ -5,6 +5,8 @@
 #include <shlobj.h>
 #include <strsafe.h>
 
+#include <string.h>
+
 #pragma comment(lib, "pathcch.lib")
 #pragma comment(lib, "shell32.lib")
 
@@ -86,6 +88,96 @@ BOOL append_text(const wchar_t *path, const wchar_t *text) {
     }
     (void)HeapFree(GetProcessHeap(), 0, utf8);
     return ok;
+}
+
+/* Escapes `chars` wide characters as the contents of a JSON string (no quotes).
+ * The longest encoding is \uXXXX, six characters, hence the caller's buffer. */
+static BOOL escape_into(wchar_t *out, size_t cch, const wchar_t *text, size_t chars) {
+    size_t used = 0;
+    size_t i;
+
+    if (out == NULL || text == NULL || cch == 0) {
+        return FALSE;
+    }
+    out[0] = L'\0';
+    for (i = 0; i < chars; i++) {
+        const wchar_t ch = text[i];
+        wchar_t       encoded[8];
+        size_t        length = 0;
+
+        switch (ch) {
+        case L'"':  encoded[length++] = L'\\'; encoded[length++] = L'"';  break;
+        case L'\\': encoded[length++] = L'\\'; encoded[length++] = L'\\'; break;
+        case L'\b': encoded[length++] = L'\\'; encoded[length++] = L'b';  break;
+        case L'\f': encoded[length++] = L'\\'; encoded[length++] = L'f';  break;
+        case L'\n': encoded[length++] = L'\\'; encoded[length++] = L'n';  break;
+        case L'\r': encoded[length++] = L'\\'; encoded[length++] = L'r';  break;
+        case L'\t': encoded[length++] = L'\\'; encoded[length++] = L't';  break;
+        default:
+            if (ch < 0x20) {
+                if (FAILED(StringCchPrintfW(encoded, ARRAYSIZE(encoded),
+                                            L"\\u%04x", (unsigned)ch))) {
+                    return FALSE;
+                }
+                length = wcslen(encoded);
+            } else {
+                encoded[length++] = ch;
+            }
+            break;
+        }
+        encoded[length] = L'\0';
+        if (used + length + 1 > cch) {
+            return FALSE;
+        }
+        memcpy(out + used, encoded, length * sizeof(wchar_t));
+        used += length;
+    }
+    out[used] = L'\0';
+    return TRUE;
+}
+
+/* Escapes a whole string, for callers with a small known-size value. */
+BOOL json_escape(wchar_t *out, size_t cch, const wchar_t *text) {
+    if (text == NULL) {
+        text = L"";
+    }
+    return escape_into(out, cch, text, wcslen(text));
+}
+
+/* Writes a quoted JSON string in chunks, including the surrounding quotes. */
+BOOL append_json_string(const wchar_t *path, const wchar_t *text) {
+    enum { CHUNK = 128, CAPACITY = CHUNK * 6 + 1 };
+    wchar_t chunk[CAPACITY];
+    size_t  length, offset = 0;
+    BOOL    ok;
+
+    if (text == NULL) {
+        text = L"";
+    }
+    ok = append_text(path, L"\"");
+    length = wcslen(text);
+    while (ok && offset < length) {
+        const size_t take = (length - offset < CHUNK) ? length - offset : CHUNK;
+
+        ok = escape_into(chunk, ARRAYSIZE(chunk), text + offset, take);
+        if (!ok) {
+            break;
+        }
+        ok = append_text(path, chunk);
+        offset += take;
+    }
+    if (!ok) {
+        return FALSE;
+    }
+    return append_text(path, L"\"");
+}
+
+/* Locale-independent ISO 8601 timestamp: JSON needs a stable date format. */
+void json_timestamp(wchar_t *out, size_t cch, const SYSTEMTIME *when) {
+    (void)StringCchPrintfW(out, cch, L"%04u-%02u-%02uT%02u:%02u:%02u",
+                           (unsigned)when->wYear, (unsigned)when->wMonth,
+                           (unsigned)when->wDay, (unsigned)when->wHour,
+                           (unsigned)when->wMinute, (unsigned)when->wSecond);
 }
 
 /* A redirected stdout is not a console, so WriteConsoleW fails and the text is

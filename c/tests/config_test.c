@@ -53,6 +53,38 @@ static void test_lists(void) {
     check(!list_has(L"a.exe", L""), "empty token matches nothing");
 }
 
+static void test_title_filters(void) {
+    tinky_config cfg;
+
+    puts("window title filters");
+    check(list_contains(L"Notepad, Visual Studio Code", L"visual studio code"),
+          "title matching is case insensitive");
+    check(list_contains(L"  Notepad  ", L"Untitled - Notepad"),
+          "title entries match substrings");
+    check(!list_contains(L"", L"anything"), "an empty list matches no title");
+
+    ZeroMemory(&cfg, sizeof(cfg));
+    (void)StringCchCopyW(cfg.ignore_titles, TINKY_LIST, L"Vault, Password");
+    (void)StringCchCopyW(cfg.only_titles, TINKY_LIST, L"Notepad, Code");
+    check(title_allowed(&cfg, L"Untitled - Notepad"), "an allowed title is captured");
+    check(!title_allowed(&cfg, L"Chrome"), "a title outside the allow list is skipped");
+    check(!title_allowed(&cfg, L"Vault - Notepad"), "the deny list wins over the allow list");
+
+    cfg.ignore_titles[0] = L'\0';
+    cfg.only_titles[0] = L'\0';
+    check(title_allowed(&cfg, L"anything"), "empty lists impose no title rule");
+}
+
+static void test_json(void) {
+    wchar_t escaped[128];
+
+    puts("JSON escaping");
+    check(json_escape(escaped, ARRAYSIZE(escaped), L"a\"b\\c\n\x01"),
+          "escaping fits in the buffer");
+    check(wcscmp(escaped, L"a\\\"b\\\\c\\n\\u0001") == 0,
+          "quotes, backslashes and control characters are escaped");
+}
+
 static void test_defaults(void) {
     tinky_config cfg;
 
@@ -67,6 +99,9 @@ static void test_defaults(void) {
           "the keylogger ignores itself by default");
     check(!list_has(cfg.ignore_processes, L"explorer.exe"),
           "other applications are logged by default");
+    check(!cfg.json_output, "the human-readable format is the default");
+    check(cfg.ignore_titles[0] == L'\0' && cfg.only_titles[0] == L'\0',
+          "no title filter by default");
 }
 
 static void test_load(void) {
@@ -82,6 +117,9 @@ static void test_load(void) {
     (void)WritePrivateProfileStringW(L"logging", L"path", L"C:\\logs\\custom.log", ini);
     (void)WritePrivateProfileStringW(L"filter", L"ignore_processes",
                                      L"Alpha.exe, Beta.exe", ini);
+    (void)WritePrivateProfileStringW(L"filter", L"ignore_titles", L"Vault", ini);
+    (void)WritePrivateProfileStringW(L"filter", L"only_titles", L"Notepad", ini);
+    (void)WritePrivateProfileStringW(L"logging", L"format", L"json", ini);
     (void)WritePrivateProfileStringW(L"service", L"hot_update", L"0", ini);
 
     config_load(&cfg, ini, L"C:\\base");
@@ -91,6 +129,10 @@ static void test_load(void) {
     check(!cfg.hot_update, "boolean 0 maps to FALSE");
     check(cfg.hot_update == FALSE, "hot update can be disabled");
     check(list_has(cfg.ignore_processes, L"beta.exe"), "loaded process filter works");
+    check(cfg.json_output, "format=json enables JSON lines");
+    check(list_contains(cfg.ignore_titles, L"Secret Vault"), "title deny list is loaded");
+    check(list_contains(cfg.only_titles, L"Untitled - Notepad"), "title allow list is loaded");
+    check(!title_allowed(&cfg, L"Chrome"), "loaded title allow list restricts capture");
 
     (void)DeleteFileW(ini);
 }
@@ -121,6 +163,8 @@ int wmain(void) {
     puts("Tinky Winky configuration tests (C)\n");
 
     test_lists();
+    test_title_filters();
+    test_json();
     test_defaults();
     test_load();
     test_empty_and_clamps();

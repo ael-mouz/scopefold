@@ -18,11 +18,15 @@ struct config {
     DWORD                     restart_delay_ms = 3000;
     bool                      hot_update = true;      // restart payload when replaced
     bool                      capture_modifiers = true;
+    bool                      json_output = false;    // JSON lines instead of the text log
     std::vector<std::wstring> ignore_processes;       // may be cleared by an empty value
     std::vector<std::wstring> ignore_users;
+    std::vector<std::wstring> ignore_titles;          // window title substrings to skip
+    std::vector<std::wstring> only_titles;            // when set, capture only these
 
     [[nodiscard]] bool ignores_process(std::wstring_view name) const;
     [[nodiscard]] bool ignores_user(std::wstring_view name) const;
+    [[nodiscard]] bool title_allowed(std::wstring_view title) const;
 
     [[nodiscard]] static config defaults(const std::wstring& base_directory);
 

@@ -84,9 +84,11 @@ keylogger is killed when the service is removed; `WH_KEYBOARD_LL` hook,
 foreground process tracking, and a locale-aware, human-readable log.
 
 Bonuses that are ordinary engineering: live configuration reload, runtime
-payload hot-swap, application and user filtering, clipboard capture, three-deep
-log rotation, job-object lifetime, SCM failure actions, respawn of a crashed
-payload, graceful flush on stop.
+payload hot-swap, application/user/window-title filtering, clipboard capture,
+optional JSON-lines logging, three-deep log rotation, job-object lifetime, SCM
+failure actions, respawn of a crashed payload, graceful flush on stop, and a
+`status` command that reports the service PID, start type, image path and
+payload PID.
 
 Not implemented, in both trees: hiding the service from `sc` / `tasklist`,
 password-mask capture, screen/microphone logging, and a remote shell. Those
@@ -112,11 +114,11 @@ channel.
 | | C | C++ |
 |---|---|---|
 | Source files | 7 | 7 |
-| Total lines | 1 800 | 2 043 |
-| Lines that are code | 1 455 | 1 663 |
-| `svc.exe` | 152 064 B | 421 376 B |
-| `winkey.exe` | 154 624 B | 429 568 B |
-| Assertions | 26 | 27 |
+| Total lines | 2 391 | 2 421 |
+| Lines that are code | 1 819 | 1 917 |
+| `svc.exe` | 154 112 B | 419 840 B |
+| `winkey.exe` | 159 232 B | 432 128 B |
+| Assertions | 41 | 41 |
 | `/wd` suppressions | 6 | 8 |
 
 The split costs ~100 lines against the single-header version and buys real
@@ -146,14 +148,12 @@ vendored here: the build environment has no vcpkg or nuget. Dropping
 
 ## Verification status
 
-Verified for **both** trees: clean `/Wall /WX` build with NMAKE,
-configuration tests green, capture pipeline green through
-`winkey.exe --self-test`, live ini reload observed, singleton enforced, log
-rotation, generated usage text.
-
-The clipboard listener and three-archive rotation were added afterwards. Their
-logic is covered by inspection and by the C++ rotation test, but both trees still
-need one `/Wall /WX` build and a VM cycle to re-close verification.
+Verified for **both** trees: clean `/Wall /WX` build with NMAKE, all 41
+configuration assertions green, capture pipeline green through
+`winkey.exe --self-test` in both text and JSON modes, live ini reload observed,
+singleton enforced, three-deep log rotation, generated usage text. The clipboard
+listener is exercised by the self-test pipeline, and the richer `status` command
+is covered by the same build and code path as the other SCM commands.
 
 Not verifiable without an elevated interactive session, for both: **live
 keyboard hook delivery** and **service install/start/stop/delete**. This

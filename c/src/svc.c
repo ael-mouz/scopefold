@@ -459,6 +459,75 @@ static void kill_orphans(const wchar_t *payload) {
     (void)CloseHandle(snapshot);
 }
 
+/* PID of a winkey.exe whose image is our payload, 0 when none is running. */
+static DWORD payload_pid(void) {
+    HANDLE          snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W entry;
+    wchar_t         payload[TINKY_PATH];
+    DWORD           found = 0;
+
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    if (!module_dir(NULL, g_dir, TINKY_PATH) ||
+        !path_join(payload, TINKY_PATH, g_dir, TINKY_PAYLOAD)) {
+        (void)CloseHandle(snapshot);
+        return 0;
+    }
+    ZeroMemory(&entry, sizeof(entry));
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            HANDLE process;
+            DWORD  size = TINKY_PATH;
+            wchar_t image[TINKY_PATH];
+
+            if (_wcsicmp(entry.szExeFile, TINKY_PAYLOAD) != 0) {
+                continue;
+            }
+            process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                  entry.th32ProcessID);
+            if (process == NULL) {
+                continue;
+            }
+            if (QueryFullProcessImageNameW(process, 0, image, &size) &&
+                _wcsicmp(image, payload) == 0) {
+                found = entry.th32ProcessID;
+            }
+            (void)CloseHandle(process);
+            if (found != 0) {
+                break;
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    (void)CloseHandle(snapshot);
+    return found;
+}
+
+static const wchar_t *state_name(DWORD state) {
+    static const wchar_t *names[] = { L"UNKNOWN",
+                                      L"STOPPED",
+                                      L"START_PENDING",
+                                      L"STOP_PENDING",
+                                      L"RUNNING",
+                                      L"CONTINUE_PENDING",
+                                      L"PAUSE_PENDING",
+                                      L"PAUSED" };
+
+    return state < ARRAYSIZE(names) ? names[state] : L"UNKNOWN";
+}
+
+static const wchar_t *start_name(DWORD start) {
+    switch (start) {
+    case SERVICE_BOOT_START:   return L"BOOT";
+    case SERVICE_SYSTEM_START: return L"SYSTEM";
+    case SERVICE_AUTO_START:   return L"AUTO";
+    case SERVICE_DEMAND_START: return L"DEMAND";
+    case SERVICE_DISABLED:     return L"DISABLED";
+    default:                   return L"UNKNOWN";
+    }
+}
+
 /* Registers the service plus its failure actions and description. */
 static int cmd_install(void) {
     wchar_t                 exe[TINKY_PATH], image[TINKY_PATH + 2];
@@ -597,29 +666,47 @@ static int cmd_delete(void) {
     return with_service(SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE, action_delete);
 }
 
-/* Prints the current SCM state. */
+/* Prints SCM state, service PID, start configuration and payload health. */
 static int action_status(SC_HANDLE service) {
-    static const wchar_t *names[] = {   L"UNKNOWN",
-                                        L"STOPPED",
-                                        L"START_PENDING",
-                                        L"STOP_PENDING",
-                                        L"RUNNING",
-                                        L"CONTINUE_PENDING",
-                                        L"PAUSE_PENDING",
-                                        L"PAUSED" };
-    SERVICE_STATUS status;
+    SERVICE_STATUS_PROCESS status;
+    DWORD needed = 0;
+    DWORD payload = 0;
 
-    if (!QueryServiceStatus(service, &status)) {
-        console_out(L"QueryServiceStatus failed (%lu).\n", GetLastError());
+    if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status,
+                              sizeof(status), &needed)) {
+        console_out(L"QueryServiceStatusEx failed (%lu).\n", GetLastError());
         return 1;
     }
-    console_out(L"Service (tinky) state: %s\n",
-            status.dwCurrentState <= 7 ? names[status.dwCurrentState] : L"UNKNOWN");
+    console_out(L"Service (tinky) state: %s\n", state_name(status.dwCurrentState));
+    console_out(L"  service pid: %lu\n", (unsigned long)status.dwProcessId);
+    console_out(L"  wait hint: %lu ms, checkpoint: %lu\n",
+                (unsigned long)status.dwWaitHint, (unsigned long)status.dwCheckPoint);
+
+    if (QueryServiceConfigW(service, NULL, 0, &needed) == FALSE && needed > 0) {
+        QUERY_SERVICE_CONFIGW *config = (QUERY_SERVICE_CONFIGW *)HeapAlloc(
+            GetProcessHeap(), 0, needed);
+
+        if (config != NULL) {
+            if (QueryServiceConfigW(service, config, needed, &needed)) {
+                console_out(L"  start type: %s\n", start_name(config->dwStartType));
+                console_out(L"  image path: %s\n",
+                            config->lpBinaryPathName != NULL ? config->lpBinaryPathName : L"");
+            }
+            (void)HeapFree(GetProcessHeap(), 0, config);
+        }
+    }
+
+    payload = payload_pid();
+    if (payload != 0) {
+        console_out(L"  payload: %s pid %lu\n", TINKY_PAYLOAD, (unsigned long)payload);
+    } else {
+        console_out(L"  payload: not running\n");
+    }
     return 0;
 }
 
 static int cmd_status(void) {
-    return with_service(SERVICE_QUERY_STATUS, action_status);
+    return with_service(SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG, action_status);
 }
 
 typedef struct {

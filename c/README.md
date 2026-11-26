@@ -57,6 +57,9 @@ svc.exe stop
 svc.exe delete
 ```
 
+`status` prints the SCM state, service PID, wait hint/checkpoint, configured
+start type and image path, and the payload PID when `winkey.exe` is running.
+
 ## The log
 
 `winkey.log`, UTF-8, next to the binaries by default. One block per foreground
@@ -82,6 +85,9 @@ hello[ENTER][BACKSPACE][TAB]
   skipped for filtered processes and users.
 - Rotation keeps three archives, `winkey.log.1` to `.3`; `.3` is deleted as the
   oldest.
+- `format=json` switches to one JSON object per line with a locale-independent
+  ISO 8601 timestamp and escaped `title`, `process`, `text` and `type` fields.
+  Clipboard entries use `"type":"clipboard"`; keyboard blocks use `"keys"`.
 
 ## Configuration
 
@@ -92,14 +98,20 @@ hello[ENTER][BACKSPACE][TAB]
 | `[logging] path` | log file; empty means `<install dir>\winkey.log` |
 | `[logging] max_size_kb` | rotate at this size, `0` disables rotation |
 | `[logging] flush_ms` | idle time before a block is written |
+| `[logging] format` | `text` (default) or `json` |
 | `[filter] ignore_processes` | comma separated, case insensitive |
 | `[filter] ignore_users` | comma separated; empty logs every user |
+| `[filter] ignore_titles` | window title substrings to skip |
+| `[filter] only_titles` | when set, capture only these windows |
 | `[service] restart_delay_ms` | respawn delay if the payload dies |
 | `[service] hot_update` | restart the payload when `winkey.exe` changes |
 | `[keys] capture_modifiers` | log `[SHIFT]` / `[CTRL]` when pressed alone |
 
 An explicitly empty `ignore_processes=` clears the default list; an absent key
 keeps it. That distinction is why the ini reader uses a sentinel default.
+Title entries are substrings, so `Visual Studio` matches a tab titled
+`main.cpp - Visual Studio Code`. An empty `only_titles=` logs every window;
+the deny list always wins over the allow list.
 
 ## Tests
 
@@ -107,9 +119,9 @@ keeps it. That distinction is why the ini reader uses a sentinel default.
 nmake /f Makefile test
 ```
 
-builds and runs `build\config_test.exe`: 26 assertions over list matching,
-defaults, ini parsing, the missing-key-versus-empty-value distinction, and the
-numeric clamps.
+builds and runs `build\config_test.exe`: assertions over list and title
+matching, JSON escaping, defaults, ini parsing, the missing-key-versus-empty-
+value distinction, and the numeric clamps.
 
 ```bat
 winkey.exe --config tinky.ini --self-test
@@ -126,11 +138,9 @@ reports that instead of failing when there is none.
 
 ## Verification status
 
-Verified here: clean `/Wall /WX` build, 26/26 assertions, capture pipeline
-through `--self-test`, live ini reload, singleton enforcement, log rotation.
-
-Clipboard capture was added afterwards; rebuild and rerun the tests before
-handing in.
+Verified here: clean `/Wall /WX` build, all 41 assertions green, capture pipeline
+through `--self-test` in both text and JSON modes, live ini reload, singleton
+enforcement, three-deep log rotation, and the richer `svc status` output.
 
 Not verifiable here: **live keyboard hook delivery** (this session is low
 integrity with no `explorer.exe`; UIPI blocks a low-integrity hook from seeing
