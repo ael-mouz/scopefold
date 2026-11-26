@@ -24,7 +24,6 @@
 #include "tinky.hpp"
 
 #include <algorithm>
-#include <climits>
 #include <deque>
 
 namespace {
@@ -33,6 +32,9 @@ using namespace tinky;
 
 constexpr std::size_t kQueueSlots  = 4;
 constexpr std::size_t kBufferChars = 2048;
+// Upper bound on one clipboard snapshot: a large copy must not exhaust memory
+// or push the log far past max_size_kb.
+constexpr std::size_t kClipboardMaxChars = 16384;
 constexpr UINT        kFlushTimer  = 1;
 constexpr UINT        kReloadTimer = 2;
 
@@ -495,12 +497,13 @@ private:
             const wchar_t* locked = static_cast<const wchar_t*>(::GlobalLock(handle));
             if (locked != nullptr) {
                 const SIZE_T available = ::GlobalSize(handle) / sizeof(wchar_t);
+                const SIZE_T limit = std::min(available, kClipboardMaxChars + 1);
                 SIZE_T length = 0;
-                while (length < available && locked[length] != L'\0') {
+                while (length < limit && locked[length] != L'\0') {
                     ++length;
                 }
-                if (length > static_cast<SIZE_T>(INT_MAX)) {
-                    length = static_cast<SIZE_T>(INT_MAX);
+                if (length > kClipboardMaxChars) {
+                    length = kClipboardMaxChars;
                 }
 
                 const int chars = static_cast<int>(length);
@@ -598,7 +601,11 @@ private:
 
     void write_clipboard(std::string_view text) {
         const HWND foreground = ::GetForegroundWindow();
+        flush_current();               // pending keys belong to the old window
         refresh_context(foreground);
+        if (ctx_.muted) {
+            return;
+        }
         const SYSTEMTIME when = text::local_now();
         const std::wstring date = text::format_date(when);
         const std::wstring time = text::format_time(when);

@@ -13,7 +13,7 @@ build/
 
 # Runtime logs and test residue
 *.log
-*.log.1
+*.log.*
 svc.log
 winkey.log
 *.selftest

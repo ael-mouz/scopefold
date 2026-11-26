@@ -294,8 +294,10 @@ context attached.
 | `append(text)` | Appends to `g_current`, flushing first when the buffer would overflow; records `g_last_input`. |
 | `flush_current()` | If the block has text: drop the oldest queue entry when full, copy the block plus the current context into the ring. **Memory only.** |
 | `write_queue()` | Drains the ring through `write_block`. |
-| `write_block(item)` | Formats the header (locale date/time, title, process, pid), rotates if needed, appends header + text + CRLF. **The only disk write.** |
-| `rotate_if_needed()` | Moves the log to `.1` when it exceeds `max_kb`. |
+| `write_block(item)` | Formats the header (locale date/time, title, process, pid), rotates if needed, appends header + text + CRLF. Called from the timer, never the hook. |
+| `rotate_if_needed()` | Rotates the log through `.1`, `.2` and `.3` when it exceeds `max_kb`; `.3` is deleted. |
+| `handle_clipboard(window)` | `WM_CLIPBOARDUPDATE` handler: opens the clipboard (three attempts), converts `CF_UNICODETEXT` to UTF-8, caps it at 16 384 characters and calls `write_clipboard`. |
+| `write_clipboard(text)` | Flushes the pending keystroke block, refreshes the context, drops the entry when filtered, then appends the `[CLIPBOARD]:` block. |
 | `flush_interval()` | `max(flush_ms / 2, 250)`; the timer ticks at half the idle threshold so the observed latency is not doubled. |
 | `reload()` | If `tinky.ini`'s mtime changed: reload the config, create the new log directory, invalidate the context cache, re-arm the timer. |
 | `window_proc(...)` | `WM_TIMER` -> idle check then `write_queue()`; reload timer -> `reload()`; `WM_CLOSE` -> destroy; `WM_DESTROY` -> flush and quit. |

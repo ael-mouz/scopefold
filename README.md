@@ -84,14 +84,14 @@ keylogger is killed when the service is removed; `WH_KEYBOARD_LL` hook,
 foreground process tracking, and a locale-aware, human-readable log.
 
 Bonuses that are ordinary engineering: live configuration reload, runtime
-payload hot-swap, application and user filtering, log rotation, job-object
-lifetime, SCM failure actions, respawn of a crashed payload, graceful flush on
-stop.
+payload hot-swap, application and user filtering, clipboard capture, three-deep
+log rotation, job-object lifetime, SCM failure actions, respawn of a crashed
+payload, graceful flush on stop.
 
 Not implemented, in both trees: hiding the service from `sc` / `tasklist`,
-password-mask capture, clipboard/screen/microphone logging, and a remote shell.
-Those would turn the exercise into a self-hiding credential stealer with a
-command channel.
+password-mask capture, screen/microphone logging, and a remote shell. Those
+would turn the exercise into a self-hiding credential stealer with a command
+channel.
 
 ## Design decisions inside the modules
 
@@ -150,6 +150,10 @@ Verified for **both** trees: clean `/Wall /WX` build with NMAKE,
 configuration tests green, capture pipeline green through
 `winkey.exe --self-test`, live ini reload observed, singleton enforced, log
 rotation, generated usage text.
+
+The clipboard listener and three-archive rotation were added afterwards. Their
+logic is covered by inspection and by the C++ rotation test, but both trees still
+need one `/Wall /WX` build and a VM cycle to re-close verification.
 
 Not verifiable without an elevated interactive session, for both: **live
 keyboard hook delivery** and **service install/start/stop/delete**. This

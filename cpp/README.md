@@ -18,7 +18,7 @@ src/tinky.cpp    foundation implementation
 src/config.hpp   config type and loader
 src/config.cpp   ini parsing, validation, clamping
 src/svc.cpp      service: commands, tokens, supervision
-src/winkey.cpp   keylogger: hook, context cache, conversion, log queue
+src/winkey.cpp   keylogger: hook, context cache, conversion, clipboard, log queue
 tests/config_test.cpp   configuration, filtering and log rotation tests
 ```
 
@@ -48,6 +48,10 @@ works without a keyboard or an interactive desktop. It writes to
   `std::deque`; the timer writes them. The foreground context is cached on the
   `HWND`, so `OpenProcess` / `LookupAccountSidW` run once per window, not per
   keystroke.
+- **Clipboard and keyboard share one context path.** `WM_CLIPBOARDUPDATE` runs
+  on the message loop, flushes the pending keystroke block before refreshing the
+  foreground context, and drops entries from filtered processes/users. One
+  snapshot is capped at 16 384 characters.
 - **`on_key_down` is `noexcept`** and wraps the real work in `swallow()`: an
   exception escaping a `WH_KEYBOARD_LL` callback would terminate the process.
 - **Errors are split by context.** Startup paths throw `win32_error`, caught in
