@@ -137,12 +137,16 @@ All of the following were executed on Windows 11 with CL 19.29 and Windows SDK
 Not verified here: a physical keyboard (keys were injected with `SendInput`,
 same hook path), and logoff/logon session change.
 
+The exact commands for every row above are in
+[docs/VALIDATION.md](docs/VALIDATION.md).
+
 ## Documentation
 
 | Document | Contents |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | session 0, token duplication, job objects, hook budget, failure modes |
 | [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md) | module map and a function-by-function walkthrough |
+| [docs/VALIDATION.md](docs/VALIDATION.md) | step-by-step commands to reproduce every check below |
 | [docs/TEAM.md](docs/TEAM.md) | how to split the project between several people |
 | [docs/DEV_VM.md](docs/DEV_VM.md) | the optional Windows 11 development VM |
 | [subject/en.subject.pdf](subject/en.subject.pdf) | the 42 subject statement (v2) |
