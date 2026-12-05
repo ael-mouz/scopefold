@@ -21,12 +21,22 @@ src/winkey.c          keylogger: hook, context, conversion, log
 
 ## Build
 
+From an ordinary prompt:
+
+```bat
+build.cmd
+```
+
+It locates Visual Studio (2017 through 2026), loads the x64 developer
+environment, checks that the Windows SDK is visible, and runs NMAKE. Output lands
+in `build\svc.exe` and `build\winkey.exe`.
+
+Inside a **Developer Command Prompt** (or after `vcvars64.bat`), plain NMAKE
+works too:
+
 ```bat
 nmake /f Makefile
 ```
-
-or `build.cmd`, which loads the x64 developer environment first. Output lands in
-`build\svc.exe` and `build\winkey.exe`.
 
 Compiler flags are `/c /Wall /WX /MT /I"src"` plus six `/wd` switches. Each
 suppression is a note or SDK-header warning, never a defect in this code:

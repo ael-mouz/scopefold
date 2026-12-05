@@ -37,20 +37,24 @@ provision/, Vagrantfile   optional Windows 11 development VM
 
 ## Build
 
-From the repository root:
+From an ordinary PowerShell or cmd prompt:
 
 ```bat
-nmake
+cd c
+build.cmd
 ```
 
-or from `c\`:
+`build.cmd` finds Visual Studio (2017 through 2026), loads the x64 developer
+environment, verifies that the Windows SDK is visible, and runs NMAKE. Output:
+`c\build\svc.exe` and `c\build\winkey.exe`.
+
+`nmake` itself only exists inside a **Developer Command Prompt** (or after
+`vcvars64.bat`). There, both of these work:
 
 ```bat
-nmake /f Makefile
+nmake                 :: repository root, delegates to c/
+nmake /f Makefile     :: inside c\
 ```
-
-`build.cmd` does the same from an ordinary prompt; it locates `vcvars64.bat`
-itself. Output: `c\build\svc.exe` and `c\build\winkey.exe`.
 
 The compiler line is only `/c /Wall /WX /MT /I"src"` plus six `/wd` numbers that
 silence SDK header noise and code-generation notes (C4668, C4710, C4711, C4820,
