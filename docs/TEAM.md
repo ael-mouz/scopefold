@@ -184,10 +184,100 @@ JSON escaping, and a verification table with commands and observed output.
 - The person who writes a function documents its failure mode in
   `docs/ARCHITECTURE.md` §8.
 
-## Two-person split
+## Two-person split (the one to use)
 
-- **A:** `svc.c` end to end (Tracks 1 + 2).
-- **B:** `winkey.c` + `tinky.c`/`config.c` + build/validation (Tracks 3 + 4).
+The four tracks collapse like this: A takes Tracks 1 + 2 and the build/release
+half of Track 4; B takes Track 3 and the foundation/config half of Track 4.
+
+### Ownership
+
+| | You (A) — service and release | Your friend (B) — keylogger and data |
+|---|---|---|
+| Files | `src/svc.c`, `Makefile`, `build.cmd` | `src/winkey.c`, `src/tinky.c`, `src/tinky.h`, `src/config.c`, `src/config.h`, `tinky.ini` |
+| Also owns | the release: build, flags, packaging, `docs/TESTING.md` runs | the log format, filters, JSON, clipboard, docs examples |
+| Reviews | the update/rollback path, SCM states, `status` | log format, filter semantics, rotation edge cases |
+
+### Mandatory checks
+
+| Requirement | Owner |
+|---|---|
+| C only, CL + NMAKE, `/Wall /WX`, 0 warnings | A |
+| binary `svc`, service `tinky` | A |
+| `install` / `start` / `stop` / `delete` | A |
+| impersonate a SYSTEM token | A |
+| launch the keylogger in the background | A |
+| only one keylogger instance | B |
+| keylogger killed on removal | A |
+| `winkey` name, foreground detection | B |
+| low-level hook, every keystroke | B |
+| timestamp + process + keys, human readable | B |
+| locale-aware date | B |
+
+### Bonus checks
+
+| Bonus | Owner |
+|---|---|
+| hot service update | A |
+| update rollback | A |
+| crash respawn | A |
+| hot payload restart | A |
+| SCM failure actions | A |
+| `status` command | A |
+| clipboard capture | B |
+| process filter | B |
+| user filter | B |
+| title allow-list | B |
+| title deny-list | B |
+| JSON output | B |
+| rotation | B |
+| live ini reload | B |
+
+Count: A owns 12 checks, B owns 13. Both must be able to run the full mandatory
+block, because the evaluator may ask either of you to start from `install`.
+
+### What you focus on (A)
+
+- SCM lifecycle and the service state machine (`START_PENDING` → `RUNNING` →
+  `STOP_PENDING` → `STOPPED`, checkpoints, wait hints).
+- Tokens and sessions: why session 0 has no keyboard, `DuplicateTokenEx` to a
+  primary token, `ImpersonateLoggedOnUser` / `RevertToSelf`, the
+  `CreateProcessAsUser` → `CreateProcessWithToken` fallback, and the session
+  verification after launch.
+- Job object (`KILL_ON_JOB_CLOSE`) and the orphan sweep in `delete`.
+- Replacing a running image: staging in `%TEMP%`, rename, copy, rollback on a
+  1053 failure, preserving the running/stopped state.
+- Failure actions, `status` fields, and reading `svc.log`.
+
+Must demo without notes: install → start → status (payload PID) → SYSTEM owner →
+stop → delete → 1060; `sc qfailure`; update with a new image; rollback with
+`cmd.exe`; kill the payload and show the respawn; replace `winkey.exe` and show
+the hot restart.
+
+### What your friend focuses on (B)
+
+- `WH_KEYBOARD_LL` and the message pump; why the callback must not block
+  (`LowLevelHooksTimeout`).
+- Foreground context caching: one `GetForegroundWindow` per key, expensive
+  lookups only on window change.
+- Key conversion: `ToUnicodeEx`, the foreground thread's layout, dead keys,
+  AltGr, `[CTRL+X]`.
+- Buffering: `block` carries its own context, queue + timer flush, the
+  `flush_ms` idle rule.
+- Filters: process, user, title allow/deny, deny wins, absent-vs-empty ini.
+- Clipboard listener, JSON escaping, rotation `.1/.2/.3`, live reload, the
+  single-instance mutex.
+
+Must demo without notes: type in Notepad and show the block; each filter; one
+clipboard copy; a JSON line parsed with `ConvertFrom-Json`; rotation files; an
+ini edit applied without restart; a second `winkey.exe` exiting.
+
+### Shared
+
+- Everyone reads the subject and can explain the mandatory part.
+- Everyone can build (`c\build.cmd`), run the mandatory block from
+  [docs/TESTING.md](TESTING.md), and clean up (`stop`, `delete`, no processes).
+- Before a demo, both of you run the mandatory block once on the machine that
+  will be used, so a forgotten `install` cannot derail the evaluation.
 
 ## Peer-evaluation prep
 
