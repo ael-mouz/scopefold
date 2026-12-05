@@ -38,6 +38,35 @@ works too:
 nmake /f Makefile
 ```
 
+### Using nmake directly
+
+`nmake.exe` ships with Visual Studio but is not on the normal system `PATH`;
+PowerShell does not load the Visual Studio environment by itself. Two ways to
+get it:
+
+**1. Developer Command Prompt.** Start menu → *x64 Native Tools Command Prompt
+for VS 2019* (or 2022), then:
+
+```bat
+cd C:\path\to\tinky-winkey\c
+nmake -f Makefile
+```
+
+**2. PowerShell, once per window.** Load the environment, then call NMAKE:
+
+```powershell
+$vs = "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools"
+Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64'
+cd C:\path\to\tinky-winkey\c
+nmake -f Makefile
+```
+
+`build.cmd` runs that same setup step automatically (and repairs the SDK
+detection when VS2019 cannot see a separately installed SDK), which is why it
+works from a plain prompt. In PowerShell, a script in the current directory must
+be invoked with `.\build.cmd`, not `build.cmd`.
+
 Compiler flags are `/c /Wall /WX /MT /I"src"` plus six `/wd` switches. Each
 suppression is a note or SDK-header warning, never a defect in this code:
 

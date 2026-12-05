@@ -56,6 +56,15 @@ nmake                 :: repository root, delegates to c/
 nmake /f Makefile     :: inside c\
 ```
 
+To get `nmake` inside a normal PowerShell window, load the Visual Studio
+environment once per window:
+
+```powershell
+$vs = "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools"
+Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64'
+```
+
 The compiler line is only `/c /Wall /WX /MT /I"src"` plus six `/wd` numbers that
 silence SDK header noise and code-generation notes (C4668, C4710, C4711, C4820,
 C4514, C5045). `UNICODE`, `_UNICODE` and `WIN32_LEAN_AND_MEAN` are defined once
