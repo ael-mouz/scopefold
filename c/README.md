@@ -167,7 +167,7 @@ Not verified: physical keyboard typing (keys were injected with `SendInput`,
 which takes the same hook path) and logoff/logon session change.
 
 The commands that reproduce each check are in
-[../docs/VALIDATION.md](../docs/VALIDATION.md).
+[../docs/TESTING.md](../docs/TESTING.md).
 
 ## Not implemented
 
