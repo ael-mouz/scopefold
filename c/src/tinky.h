@@ -1,9 +1,9 @@
 /* Tinky Winky - foundation module (interface).
  *
- * Constants, path helpers and the output layer shared by svc.exe, winkey.exe
- * and the test binary. This header only declares; tinky.c defines. Both
- * binaries link the same object file, so each helper exists once per
- * executable instead of once per translation unit.
+ * Constants, path helpers and the output layer shared by svc.exe and
+ * winkey.exe. This header only declares; tinky.c defines. Both binaries link
+ * the same object file, so each helper exists once per executable instead of
+ * once per translation unit.
  */
 #ifndef TINKY_H
 #define TINKY_H

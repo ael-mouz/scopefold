@@ -53,7 +53,7 @@ cmd /k C:\TinkyTools\dev.cmd
 
 ## Build the project
 
-From the Tinky Developer Prompt, build either tree:
+From the Tinky Developer Prompt, build the project:
 
 ```bat
 cd c
@@ -61,7 +61,7 @@ nmake /f Makefile
 ```
 
 or run `c\build.cmd` from an ordinary prompt; it locates `vcvars64.bat` itself.
-The same applies under `cpp\`.
+Or run `nmake` from the repository root; the root Makefile delegates to `c\`.
 
 ## Lifecycle
 

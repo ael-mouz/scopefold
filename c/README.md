@@ -1,53 +1,52 @@
 # C implementation
 
-The hand-in tree. Windows service plus keylogger, built with CL and NMAKE under
-`/Wall /WX`. See the [root README](../README.md) for the comparison with the C++
-tree.
+Windows service plus keylogger, C11, built with CL and NMAKE under
+`/Wall /WX`. See the [root README](../README.md) for the project overview.
 
 ## Layout
 
 ```
-Makefile              NMAKE build file (CL, /Wall /WX)
+Makefile              NMAKE build file
 build.cmd             finds vcvars64.bat, then runs NMAKE
 tinky.ini             configuration read by both binaries
-src/tinky.h           foundation interface: names, limits, paths, output
-src/tinky.c           foundation implementation
-src/config.h          tinky_config, config_load, list_has
+src/tinky.h           shared names, limits, paths, output interface
+src/tinky.c           paths, UTF-8 append, JSON writer, console output
+src/config.h          tinky_config, config_load, list_has, title_allowed
 src/config.c          ini parsing, validation, clamping
-src/svc.c             service: SCM commands, token, supervision
+src/svc.c             service: SCM commands, token, supervision, update
 src/winkey.c          keylogger: hook, context, conversion, log
-tests/config_test.c   unit tests for the configuration layer
-scripts/test-winkey.ps1  interactive smoke test for the keylogger
-../docs/ARCHITECTURE.md  how and why it works
 ```
 
-`tinky.c` and `config.c` are compiled once and linked into `svc.exe`,
-`winkey.exe` and the test binary. Headers only declare them.
+`tinky.c` and `config.c` are compiled once and linked into both binaries.
 
-## Building
-
-```bat
-build.cmd
-```
-
-or from an **x64 Native Tools Command Prompt**:
+## Build
 
 ```bat
 nmake /f Makefile
 ```
 
-Output lands in `build\svc.exe` and `build\winkey.exe`.
+or `build.cmd`, which loads the x64 developer environment first. Output lands in
+`build\svc.exe` and `build\winkey.exe`.
 
-`/Wall /WX` is on, so every warning is an error. Six `/wd` switches silence code
-generation notes and SDK header noise; the reason for each is at the top of the
-[Makefile](Makefile). No diagnostic that could indicate a real defect is
-suppressed.
+Compiler flags are `/c /Wall /WX /MT /I"src"` plus six `/wd` switches. Each
+suppression is a note or SDK-header warning, never a defect in this code:
 
-## Installing and running
+| Switch | Silences |
+|---|---|
+| `/wd4514` | unreferenced inline function removed |
+| `/wd4668` | undefined preprocessor symbol (raised inside the SDK) |
+| `/wd4710` | function not inlined |
+| `/wd4711` | inline function not expanded |
+| `/wd4820` | structure padding added |
+| `/wd5045` | Spectre mitigation notice (meaningful only with `/Qspectre`) |
 
-Both binaries must sit next to `tinky.ini`, because the service resolves the
-payload and configuration relative to its own image path. Service commands need
-an elevated prompt:
+`/MT` keeps the binaries independent of the VC++ redistributable.
+
+## Install and run
+
+Both binaries must sit next to `tinky.ini`; the service resolves the payload and
+the configuration relative to its own image path. Service commands need an
+elevated prompt.
 
 ```bat
 svc.exe install
@@ -58,59 +57,39 @@ svc.exe delete
 svc.exe update C:\path\to\new-svc.exe
 ```
 
-`status` prints the SCM state, service PID, wait hint/checkpoint, configured
-start type and image path, and the payload PID when `winkey.exe` is running.
-
-## Updating the service
-
-`update` replaces the running service image in place. It stages a copy of the
-current `svc.exe` in `%TEMP%`, prints `Update scheduled` and exits, so the staged
-copy can take over the file. The copy stops the service, renames the old
-`svc.exe` to `svc.exe.old`, copies the new image into place, restarts the service
-if it was running, and deletes the backup. If the new image does not start, the
-backup is restored and the old service is started again.
-
-The new file must be a PE image; non-executables and the running `svc.exe` are
-rejected before anything is touched. Because the command returns before the swap
-completes, check `svc.log` or run `svc.exe status` a few seconds later.
+`install` registers the service as `LocalSystem`, automatic start, with failure
+actions (restart 5 s, restart 10 s). `status` prints SCM state, service PID, wait
+hint/checkpoint, start type, image path and payload PID.
 
 ## The log
 
 `winkey.log`, UTF-8, next to the binaries by default. One block per foreground
-window (or per idle gap):
+window or idle gap:
 
 ```
 [11/16/2026 5:20:27 PM] - 'winkey.c - TINKY-WINKEY - Visual Studio Code' (Code.exe, pid 15312)
 hello[ENTER][BACKSPACE][TAB]
 ```
 
-- The timestamp follows the current locale (`GetDateFormatEx` /
-  `GetTimeFormatEx`), so `en-US` writes `11/16/2026 5:20:27 PM` and `fr-FR`
-  writes `16/11/2026 17:20:27`.
-- Characters use the keyboard layout of the foreground window's thread
-  (`ToUnicodeEx`), so AZERTY, QWERTZ and Dvorak produce what was actually typed,
-  including dead-key compositions.
-- Non-printable keys become bracketed tokens: `[ENTER]`, `[TAB]`, `[BACKSPACE]`,
-  `[LEFT]`, `[F5]`, `[PRINTSCREEN]`; combinations become `[CTRL+S]`, `[ALT+F4]`.
-- AltGr is treated as AltGr, not Ctrl+Alt, so a French layout writes `@`
-  rather than `[CTRL+ALT+0]`.
-- Clipboard updates become `[CLIPBOARD]: <text>` entries with the same
-  timestamp/context header. A snapshot is capped at 16 384 characters and is
-  skipped for filtered processes and users.
-- Rotation keeps three archives, `winkey.log.1` to `.3`; `.3` is deleted as the
-  oldest.
-- `format=json` switches to one JSON object per line with a locale-independent
-  ISO 8601 timestamp and escaped `title`, `process`, `text` and `type` fields.
-  Clipboard entries use `"type":"clipboard"`; keyboard blocks use `"keys"`.
+- The timestamp uses the current locale (`GetDateFormatEx` / `GetTimeFormatEx`).
+- Characters come from the foreground thread's layout (`ToUnicodeEx`), so
+  AZERTY, QWERTZ and Dvorak produce what was typed, dead keys included.
+- Non-printable keys become `[ENTER]`, `[TAB]`, `[BACKSPACE]`, `[F5]`,
+  `[CTRL+S]`, `[ALT+F4]`.
+- Clipboard updates become `[CLIPBOARD]: <text>` with the same header, capped at
+  16 384 characters.
+- Rotation keeps `winkey.log.1` to `.3`; `.3` is deleted as the oldest.
+- `format=json` writes one escaped JSON object per line, with an ISO 8601
+  timestamp and `"type":"keys"` or `"type":"clipboard"`.
 
 ## Configuration
 
-`tinky.ini` is re-read by `winkey.exe` every five seconds, so edits apply live.
+`tinky.ini` is re-read by `winkey.exe` every five seconds.
 
 | Key | Meaning |
 |---|---|
 | `[logging] path` | log file; empty means `<install dir>\winkey.log` |
-| `[logging] max_size_kb` | rotate at this size, `0` disables rotation |
+| `[logging] max_size_kb` | rotate above this size, `0` disables rotation |
 | `[logging] flush_ms` | idle time before a block is written |
 | `[logging] format` | `text` (default) or `json` |
 | `[filter] ignore_processes` | comma separated, case insensitive |
@@ -118,51 +97,37 @@ hello[ENTER][BACKSPACE][TAB]
 | `[filter] ignore_titles` | window title substrings to skip |
 | `[filter] only_titles` | when set, capture only these windows |
 | `[service] restart_delay_ms` | respawn delay if the payload dies |
-| `[service] hot_update` | restart the payload when `winkey.exe` changes (best effort; a running image is locked) |
+| `[service] hot_update` | restart the payload when `winkey.exe` changes |
 | `[keys] capture_modifiers` | log `[SHIFT]` / `[CTRL]` when pressed alone |
 
 An explicitly empty `ignore_processes=` clears the default list; an absent key
-keeps it. That distinction is why the ini reader uses a sentinel default.
-Title entries are substrings, so `Visual Studio` matches a tab titled
-`main.cpp - Visual Studio Code`. An empty `only_titles=` logs every window;
-the deny list always wins over the allow list.
+keeps it. Title entries are substrings, and the deny list wins over the allow
+list.
 
-## Tests
+## Updating the service
 
-```bat
-nmake /f Makefile test
-```
+`update` stages a copy of the current `svc.exe` in `%TEMP%`, prints
+`Update scheduled` and exits so the copy can replace the running image. The copy
+stops the service, renames the old image to `svc.exe.old`, installs the new one,
+and restarts the service if it was running. If the new image does not start, the
+backup is restored and the old service is started again.
 
-builds and runs `build\config_test.exe`: assertions over list and title
-matching, JSON escaping, defaults, ini parsing, the missing-key-versus-empty-
-value distinction, and the numeric clamps.
+The source must be a PE image and must not be the running `svc.exe`. The command
+returns before the swap completes; check `svc.log` or `status` a few seconds
+later.
 
-```bat
-winkey.exe --config tinky.ini --self-test
-```
+## Verified
 
-feeds synthetic keystrokes through the real capture pipeline (context detection,
-`ToUnicodeEx` conversion, buffering, log writing) and asserts the log contains
-`hello[ENTER][BACKSPACE][TAB]`. It needs no keyboard and no interactive desktop,
-and writes to `<log>.selftest` so the production log is untouched.
+Clean `/Wall /WX` build; full install/start/status/stop/delete cycle; payload
+runs as SYSTEM in the interactive session and records keystrokes with title,
+process and PID; single instance; process/user/title filters; JSON; clipboard;
+rotation; crash respawn; hot payload restart; in-place update with rollback;
+live ini reload.
 
-`scripts\test-winkey.ps1` is the interactive variant: it launches Notepad,
-injects text with `SendInput` and checks the log. It needs a real desktop and
-reports that instead of failing when there is none.
-
-## Verification status
-
-Verified here: clean `/Wall /WX` build, all 41 assertions green, capture pipeline
-through `--self-test` in both text and JSON modes, live ini reload, singleton
-enforcement, three-deep log rotation, and an elevated Windows 11 VM cycle covering
-install, start, status, stop, update (running, stopped and rollback) and delete.
-
-Not verifiable here: **live keyboard hook delivery** — the payload starts, but no
-interactive user typed into it, and UIPI is still a factor. One typing cycle on
-the Windows 10+ VM closes that gap.
+Not verified: physical keyboard typing (keys were injected with `SendInput`,
+which takes the same hook path) and logoff/logon session change.
 
 ## Not implemented
 
-Hiding the service from `sc` / `tasklist`, password-mask capture,
-screen/microphone logging and a remote shell. Those would turn the exercise into
-a self-hiding credential stealer with a command channel.
+Hiding the service from `sc` / `tasklist`, password-mask capture, screen or
+microphone logging, and a remote shell.

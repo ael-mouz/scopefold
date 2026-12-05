@@ -11,7 +11,7 @@ see [`ARCHITECTURE.md`](ARCHITECTURE.md).
 | Binary | Runs as | Session | Responsibility |
 |---|---|---|---|
 | `svc.exe` | `LocalSystem`, started by the SCM | 0 | register the service, steal a SYSTEM token from the interactive session, launch and supervise the payload |
-| `winkey.exe` | SYSTEM (the duplicated token) | 1 (the user's desktop) | install the keyboard hook, track the foreground window, write the log |
+| `winkey.exe` | SYSTEM (the duplicated token) | the console session | install the keyboard hook, track the foreground window, write the log |
 
 They are two programmes because a service cannot see the keyboard: session 0 has
 no input desktop. `svc.exe` exists to bridge that gap, and that is the only
@@ -97,12 +97,11 @@ Tunables (an enum, so defaults and clamps cannot drift apart):
 | `BOOL module_dir(module, out, cch)` | `GetModuleFileNameW` then `PathCchRemoveFileSpec`. Everything else in both binaries is resolved relative to this. |
 | `BOOL path_join(out, cch, dir, name)` | `PathCchCombineEx` with `PATHCCH_ALLOW_LONG_PATHS`; handles `C:\`, UNC and trailing separators. |
 | `BOOL append_text(path, text)` | Converts to UTF-8, opens with `FILE_APPEND_DATA`/`OPEN_ALWAYS`, writes, closes. Returns FALSE without throwing when the file cannot be opened. |
-| `BOOL json_escape(out, cch, text)` | Escapes one string as JSON string contents (no quotes): quotes, backslashes, common control characters and `\uXXXX` for other controls. |
 | `BOOL append_json_record(path, when, type, title, process, pid, text)` | Escapes every text field into one heap block, formats the whole JSON object and appends it with a single `append_text` call. |
 | `void json_timestamp(out, cch, when)` | Locale-independent ISO 8601 timestamp for JSON records. |
 | `void console_write(stream, text)` | `WriteConsoleW` when attached to a console, otherwise UTF-8 bytes on the redirected handle. This is why `svc.exe status > file` is readable. |
 | `void console_vwrite(stream, fmt, args)` | Formats into a stack buffer with `StringCchVPrintfW`, then `console_write`. |
-| `void console_out(fmt, ...)` / `console_err(fmt, ...)` | Wrappers over `console_vwrite` for stdout / stderr. |
+| `void console_out(fmt, ...)` | Wrapper over `console_vwrite` for stdout. |
 | `void trace(path, fmt, ...)` | Timestamps a line, appends it to `svc.log` and mirrors it to the debugger. No-op when `path` is empty. |
 
 ### Notes
@@ -192,7 +191,7 @@ Timings: `TINKY_STOP_TIMEOUT` 10 s, `TINKY_SESSION_POLL` 3 s,
 |---|---|
 | `wmain(argc, argv)` | No arguments -> the SCM started us, call `dispatch()`. Otherwise look `argv[1]` up in `k_commands` and run it, else print `usage()`. |
 | `dispatch()` | Builds the `SERVICE_TABLE_ENTRYW` and calls `StartServiceCtrlDispatcherW`. FALSE means this process was **not** started by the SCM. |
-| `service_main(argc, argv)` | Registers `control`, reports `START_PENDING`, resolves paths, loads config, creates the two events and the job, enables privileges, reports `RUNNING`, then calls `supervise()`. On an exception it reports `STOPPED` with `ERROR_SERVICE_SPECIFIC_ERROR`. |
+| `service_main(argc, argv)` | Registers `control`, reports `START_PENDING`, resolves paths, loads config, creates the two events and the job, enables privileges, reports `RUNNING`, then calls `supervise()`. If the runtime cannot be prepared (no module directory, no events/job) it reports `STOPPED` and returns. |
 | `control(code, ...)` | `STOP`/`SHUTDOWN` -> report `STOP_PENDING`, set `g_signal` and `g_stop`. `INTERROGATE` -> `NO_ERROR`. Anything else -> `ERROR_CALL_NOT_IMPLEMENTED`. |
 | `supervise()` | The loop described below. Only returns when a stop was requested. |
 | `system_token(session, out)` | Finds `winlogon.exe` in `session`, opens it with `PROCESS_QUERY_LIMITED_INFORMATION`, takes its token with `TOKEN_DUPLICATE|TOKEN_QUERY|TOKEN_ASSIGN_PRIMARY|TOKEN_ADJUST_DEFAULT|TOKEN_ADJUST_SESSIONID`, then `DuplicateTokenEx(..., TokenPrimary)` and `ImpersonateLoggedOnUser`. Returns a Win32 code; the caller owns `*out` and must `RevertToSelf()`. |
@@ -300,8 +299,7 @@ context attached.
 
 | Function | Contract |
 |---|---|
-| `int wmain(argc, argv)` | Resolves `tinky.ini`, parses `--config` / `--verbose` / `--self-test`, loads config. `--self-test` runs the pipeline and exits. Otherwise: single-instance mutex, create the message-only window, register the console handler, create the stop event plus its watcher thread, install the hook, arm the two timers, pump messages. On exit: unhook, flush, close. |
-| `static int self_test()` | Redirects the log to `<path>.selftest`, feeds eight synthetic `KBDLLHOOKSTRUCT`s through `handle_key`, flushes everything, and checks that the file contains `hello[ENTER][BACKSPACE][TAB]`. Restores the path. |
+| `int wmain(argc, argv)` | Resolves `tinky.ini`, parses `--config` / `--verbose`, loads config. Then: single-instance mutex, create the message-only window, register the console handler, create the stop event plus its watcher thread, install the hook, arm the two timers, pump messages. On exit: unhook, flush, close. |
 | `keyboard_hook(code, wparam, lparam)` | `WH_KEYBOARD_LL` callback. On `HC_ACTION` + `WM_KEYDOWN`/`WM_SYSKEYDOWN` calls `handle_key`, then `CallNextHookEx`. |
 | `handle_key(info)` | One key down: skip `VK_PROCESSKEY`, apply the filters, look the key up in `k_keys`, otherwise handle F-keys, then Ctrl/Alt combos, then convert to text. |
 | `muted()` | Reads `GetForegroundWindow`; if it differs from the cached one, flushes the current block **first** and refreshes the context. Returns the cached "filtered?" flag. |
@@ -324,7 +322,6 @@ context attached.
 | `window_proc(...)` | `WM_TIMER` -> idle check then `write_queue()`; reload timer -> `reload()`; `WM_CLOSE` -> destroy; `WM_DESTROY` -> flush and quit. |
 | `stop_watcher(thread arg)` | Waits on `g_stop`, then posts `WM_CLOSE` to the window. |
 | `console_control(type)` | Ctrl+C / Ctrl+Break / logoff / shutdown -> post `WM_CLOSE`, so the buffer is flushed. |
-| `contains(path, needle)` | Reads a UTF-8 file and searches it; used by the self test. |
 
 ### The key table
 
@@ -382,11 +379,11 @@ SCM ──> svc.exe (no args) ──> dispatch() ──> service_main
           enable SeAssignPrimaryToken / SeIncreaseQuota / SeImpersonate
           report RUNNING
           supervise()
-                  WTSGetActiveConsoleSessionId -> 1
-                  winlogon.exe in session 1 -> token -> DuplicateTokenEx
+                  WTSGetActiveConsoleSessionId -> console session
+                  winlogon.exe in that session -> token -> DuplicateTokenEx
                   ImpersonateLoggedOnUser
                   CreateProcessAsUser("winkey.exe --config ...", winsta0\default)
-                  verify session == 1, assign to job, resume
+                  verify session matches, assign to job, resume
                   RevertToSelf
 ```
 
@@ -463,8 +460,7 @@ The update command returns before the swap finishes; `svc.log` records
 | log file | nobody | opened and closed per block |
 | queue entries | keylogger | `write_queue` |
 
-In the C++ tree the same rules are enforced by types: `handle` cannot be copied,
-`impersonation`'s destructor reverts.
+The rules are enforced by hand: every handle is closed on every path, and the impersonation is always reverted in the same scope that started it.
 
 ---
 
@@ -487,17 +483,26 @@ In the C++ tree the same rules are enforced by types: `handle` cannot be copied,
 
 ---
 
-## 11. C++ tree — same map, different tools
+## 11. Build and flags
 
-| C | C++ | Difference |
-|---|---|---|
-| `tinky.c` | `tinky.cpp` + `tinky.hpp` | `handle` and `scope_exit` own resources; `std::filesystem` for paths; `std::format` for strings |
-| `config.c` | `config.cpp` + `config.hpp` | `std::optional` replaces the sentinel; `std::vector<std::wstring>` replaces comma strings |
-| `svc.c` | `svc.cpp` | `token` / `impersonation` are classes; `with_service` takes a lambda instead of a function pointer |
-| `winkey.c` | `winkey.cpp` | `std::deque<block>` replaces the ring; `std::ranges::find` replaces the manual scan; the hook path is `noexcept` |
+The build is deliberately small: one `Makefile` per tree, `nmake` at the root
+delegating to `c/`.
 
-Function-by-function correspondence is one to one; the names are identical apart
-from C++ methods being members of `supervisor` / `keylogger`.
+| Flag | Why it is there |
+|---|---|
+| `/c` | compile only; the link step is a separate rule |
+| `/Wall /WX` | required by the subject; every warning is an error |
+| `/MT` | static CRT, so the binaries run without the VC++ redistributable |
+| `/I"src"` | headers live in `src/` |
+| `/wd4514 /wd4668 /wd4710 /wd4711 /wd4820 /wd5045` | SDK-header and code-generation notes that `/Wall` raises for any Windows program; the list is explained at the top of the Makefile |
+
+`UNICODE`, `_UNICODE` and `WIN32_LEAN_AND_MEAN` are defined in `tinky.h`, before
+`<windows.h>`, so they are not command-line flags. The linker line only adds
+`/SUBSYSTEM:CONSOLE`; the entry point, ASLR and DEP are the platform defaults.
+
+There is no test target: the project is validated by the live SCM cycle and the
+checks listed in the root README.
+
 
 ---
 
@@ -510,7 +515,6 @@ from C++ methods being members of `supervisor` / `keylogger`.
 4. `winkey.c`: `wmain` → `keyboard_hook` → `handle_key` → `append` →
    `flush_current` → `write_block`.
 5. `ARCHITECTURE.md` for the session/token reasoning.
-6. The C++ tree only if you want the RAII comparison.
 
 ---
 

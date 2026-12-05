@@ -17,7 +17,7 @@ token from a process that already lives in the interactive session.
 ## 2. Trust and session layout
 
 ```
-  session 0                       session 1 (the user's desktop)
+  session 0                       the interactive session (the user's desktop)
   ---------------------------     ---------------------------------
   services.exe                    explorer.exe   (medium IL)
         |                              |
@@ -29,7 +29,7 @@ token from a process that already lives in the interactive session.
         |  3. ImpersonateLoggedOnUser     <-- "impersonate a SYSTEM token"
         |  4. CreateProcessAsUser(token, lpDesktop = winsta0\default)
         v                              v
-        +-------------------------> winkey.exe (SYSTEM, session 1)
+        +-------------------------> winkey.exe (SYSTEM, interactive session)
                                        |
                                        +-- WH_KEYBOARD_LL hook
                                        +-- winkey.log
@@ -42,9 +42,10 @@ service, or a forced kill of `services.exe`.
 
 ## 3. Service startup sequence
 
-`service_main` → `runtime_initialize` → `supervise`.
+`service_main` registers the control handler, reports `START_PENDING`, prepares
+the runtime, reports `RUNNING`, and then calls `supervise`.
 
-`runtime_initialize`:
+Runtime preparation, in order:
 
 1. Resolves `svc.exe`'s directory; everything else (`tinky.ini`,
    `winkey.exe`, `svc.log`) is resolved relative to it.
@@ -52,9 +53,10 @@ service, or a forced kill of `services.exe`.
 3. Creates the unnamed stop event, the named `Global\TinkyStopRequest` event
    (the polite "flush and exit" signal for the keylogger) and the job object.
 4. Enables `SeAssignPrimaryTokenPrivilege`, `SeIncreaseQuotaPrivilege` and
-   `SeDebugPrivilege`. The first two are mandatory for `CreateProcessAsUser`
-   with a token that is not a restricted version of the caller's; enabling
-   them explicitly is more reliable than assuming they are already on.
+   `SeImpersonatePrivilege`. The first two are needed by
+   `CreateProcessAsUserW`; the third is needed by the
+   `CreateProcessWithTokenW` fallback. Enabling them explicitly is more
+   reliable than assuming they are already on.
 
 `supervise` is a loop with three responsibilities: obtain a session, launch the
 payload, keep it alive.
@@ -95,18 +97,17 @@ Notes that matter:
   `OpenProcessToken` is an **impersonation** token; `CreateProcessAsUser`
   needs a **primary** token. `TokenPrimary` is the whole point of the call.
 - `ImpersonateLoggedOnUser` satisfies the subject's "impersonate a SYSTEM
-  token" step and is also what lets us confirm the token really is
-  `S-1-5-18` (`token_is_local_system`). The impersonation is always paired
-  with `RevertToSelf` on both the success and the failure path.
+  token" step. The impersonation is always paired with `RevertToSelf` on both
+  the success and the failure path.
 - The duplicated token carries `TokenSessionId` from `winlogon.exe`, which is
-  why the child lands in session 1 without an explicit
+  why the child lands in the interactive session without an explicit
   `SetTokenInformation(TokenSessionId)` call.
 - `CreateProcessAsUserW` can fail with `ERROR_PRIVILEGE_NOT_HELD` when
   `SeAssignPrimaryTokenPrivilege` is unavailable. The code then drops the
   impersonation with `RevertToSelf()` and retries with
   `CreateProcessWithTokenW`, which needs `SeImpersonatePrivilege` **on the
   caller's own process token**. Both privileges are enabled explicitly in
-  `runtime_initialize`; dropping the impersonation first is essential, because
+  `service_main`; dropping the impersonation first is essential, because
   while impersonating winlogon the effective token has every privilege
   disabled.
 
@@ -165,7 +166,7 @@ hook pay for the full lookup:
 ```c
 if (foreground != g_ctx.hwnd || !g_ctx.known) {
     flush_current();                 /* queue the pending block first */
-    context_refresh(foreground);     /* expensive, once per window       */
+    refresh_context(foreground);     /* expensive, once per window       */
 }
 ```
 
@@ -176,7 +177,7 @@ window for as long as it stays focused, even if that window renames itself
 (browser tab switch, editor save): the title in the header is the one captured
 when the window gained focus.
 
-`context_refresh` is also where the filters are applied: if the image name is in
+`refresh_context` is also where the filters are applied: if the image name is in
 `ignore_processes`, the account in `ignore_users`, or the sanitized title fails
 `title_allowed`, the key is dropped until the window changes again. Title
 entries are case-insensitive substrings: `only_titles` restricts capture to a
@@ -191,7 +192,7 @@ ToUnicodeEx(vkCode, scanCode, keyboard_state, buffer, ..., layout);
 ```
 
 - The layout of the **foreground thread** is used, not the keylogger's own.
-  Hooking into session 1 as SYSTEM means the process may have a different
+  Hooking into the interactive session as SYSTEM means the process may have a different
   layout from the user's window.
 - `keyboard_state` is built from `GetAsyncKeyState` for Shift/Ctrl/Alt/Win and
   `GetKeyState` for the CapsLock/NumLock toggles. `ToUnicodeEx` needs the
@@ -278,7 +279,7 @@ path. This is why stopping the service does not lose the last few keystrokes.
 
 ## 7. Hot update
 
-The subject asks for updating the service during its runtime. Two paths exist.
+The bonus part suggests updating the service during its runtime. Two paths exist.
 
 ### 7.1 Payload hot-swap (best effort)
 
