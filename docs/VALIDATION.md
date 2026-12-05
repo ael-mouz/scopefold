@@ -5,6 +5,22 @@ Run everything in an **elevated PowerShell** on a machine where a user is logged
 in interactively (a service in session 0 cannot see the keyboard without a
 payload in the console session).
 
+## Automated checks
+
+The manual steps below are also available as scripts that assert each result:
+
+```powershell
+cd C:\Users\aimen\OneDrive\Desktop\tinky-winkey
+powershell -ExecutionPolicy Bypass -File docs\scripts\validate-mandatory.ps1
+powershell -ExecutionPolicy Bypass -File docs\scripts\validate-bonus.ps1
+```
+
+They self-elevate, create a throwaway `%USERPROFILE%\tinky-validation` folder,
+install the service, run every check, remove the service and the folder, and
+write `%USERPROFILE%\tinky-validation-report.txt`. Exit code `0` means all
+checks passed. See [docs/scripts/README.md](scripts/README.md) for details and
+`-Keep`.
+
 ---
 
 ## 0. Prepare
