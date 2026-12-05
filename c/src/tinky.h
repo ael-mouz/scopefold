@@ -11,6 +11,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
 #include <windows.h>
 #include <wchar.h>
 
@@ -53,8 +59,7 @@ BOOL path_join(wchar_t *out, size_t cch, const wchar_t *dir, const wchar_t *name
  * keylogger's timer; never from the hook itself. */
 BOOL append_text(const wchar_t *path, const wchar_t *text);
 
-/* JSON-lines support: escape one value, or append a complete record. */
-BOOL json_escape(wchar_t *out, size_t cch, const wchar_t *text);
+/* JSON-lines support: append one complete record. */
 BOOL append_json_record(const wchar_t *path, const SYSTEMTIME *when,
                         const wchar_t *type, const wchar_t *title,
                         const wchar_t *process, DWORD pid, const wchar_t *text);
@@ -66,6 +71,5 @@ void trace(const wchar_t *path, const wchar_t *fmt, ...);
 /* Console output that survives redirection: WriteConsoleW when attached to a
  * console, UTF-8 bytes otherwise. Both write exactly the formatted text. */
 void console_out(const wchar_t *fmt, ...);
-void console_err(const wchar_t *fmt, ...);
 
 #endif /* TINKY_H */

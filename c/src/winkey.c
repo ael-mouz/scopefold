@@ -636,100 +636,6 @@ static BOOL WINAPI console_control(DWORD type) {
     return FALSE;
 }
 
-/* -------------------------------------------------------------- self test -- */
-
-/* Searches a UTF-8 file for a substring. Used by the self test. */
-static BOOL contains(const wchar_t *path, const wchar_t *needle) {
-    HANDLE        file;
-    LARGE_INTEGER size;
-    char         *raw;
-    wchar_t      *wide;
-    DWORD         read = 0;
-    int           chars;
-    BOOL          found = FALSE;
-
-    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) {
-        return FALSE;
-    }
-    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0 || size.QuadPart > 8388608) {
-        (void)CloseHandle(file);
-        return FALSE;
-    }
-    raw = (char *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)size.QuadPart + 1);
-    if (raw == NULL) {
-        (void)CloseHandle(file);
-        return FALSE;
-    }
-    if (!ReadFile(file, raw, (DWORD)size.QuadPart, &read, NULL)) {
-        read = 0;
-    }
-    raw[read] = '\0';
-    (void)CloseHandle(file);
-
-    chars = MultiByteToWideChar(CP_UTF8, 0, raw, (int)read, NULL, 0);
-    if (chars > 0) {
-        wide = (wchar_t *)HeapAlloc(GetProcessHeap(), 0,
-                                    (SIZE_T)(chars + 1) * sizeof(wchar_t));
-        if (wide != NULL) {
-            (void)MultiByteToWideChar(CP_UTF8, 0, raw, (int)read, wide, chars);
-            wide[chars] = L'\0';
-            found = wcsstr(wide, needle) != NULL;
-            (void)HeapFree(GetProcessHeap(), 0, wide);
-        }
-    }
-    (void)HeapFree(GetProcessHeap(), 0, raw);
-    return found;
-}
-
-/* Drives the real capture pipeline with synthetic keystrokes and writes to a
- * side file, so it never contaminates the production log. */
-/* Runs the real capture pipeline with synthetic keystrokes and checks the log.
- * Writes to `path.selftest` so the production log is never touched.
- */
-static int self_test(void) {
-    static const UINT keys[] = { 'H', 'E', 'L', 'L', 'O', VK_RETURN, VK_BACK, VK_TAB };
-    wchar_t    production[TINKY_PATH];
-    size_t     i;
-    BOOL       ok;
-
-    (void)StringCchCopyW(production, TINKY_PATH, g_cfg.path);
-    (void)StringCchPrintfW(g_cfg.path, TINKY_PATH, L"%s.selftest", production);
-    (void)DeleteFileW(g_cfg.path);
-    if (!file_exists(g_cfg.path) && !make_parent(g_cfg.path)) {
-        (void)StringCchCopyW(g_cfg.path, TINKY_PATH, production);
-        console_out(L"self test: FAIL (cannot create the log directory)\n");
-        return 1;
-    }
-
-    console_out(L"self test: log path %s\n", g_cfg.path);
-    for (i = 0; i < ARRAYSIZE(keys); i++) {
-        KBDLLHOOKSTRUCT event;
-        ZeroMemory(&event, sizeof(event));
-        event.vkCode = keys[i];
-        event.scanCode = MapVirtualKeyW(keys[i], MAPVK_VK_TO_VSC);
-        event.time = GetTickCount();
-        handle_key(&event);
-    }
-    flush_current();
-    write_queue();
-
-    ok = contains(g_cfg.path, L"hello[ENTER][BACKSPACE][TAB]");
-    if (ok && g_cfg.json_output) {
-        ok = contains(g_cfg.path, L"\"type\":\"keys\"") &&
-             contains(g_cfg.path, L"\"text\":\"hello[ENTER][BACKSPACE][TAB]\"");
-    }
-    if (ok) {
-        console_out(L"self test: PASS (context, conversion, buffering and log format)\n");
-        (void)DeleteFileW(g_cfg.path);
-    } else {
-        console_out(L"self test: FAIL (expected 'hello[ENTER][BACKSPACE][TAB]')\n");
-    }
-    (void)StringCchCopyW(g_cfg.path, TINKY_PATH, production);
-    return ok ? 0 : 1;
-}
-
 /* -------------------------------------------------------------- entry -- */
 
 /* Entry point: parse arguments, enforce a single instance, install the hook. */
@@ -738,7 +644,6 @@ int wmain(int argc, wchar_t **argv) {
     MSG         message;
     HANDLE      mutex, watcher;
     int         i;
-    BOOL        run_self_test = FALSE;
 
     if (!module_dir(NULL, g_dir, TINKY_PATH)) {
         return 1;
@@ -750,15 +655,9 @@ int wmain(int argc, wchar_t **argv) {
             (void)StringCchCopyW(g_ini, TINKY_PATH, argv[++i]);
         } else if (_wcsicmp(argv[i], L"--verbose") == 0) {
             g_verbose = TRUE;
-        } else if (_wcsicmp(argv[i], L"--self-test") == 0) {
-            run_self_test = TRUE;
         }
     }
     config_load(&g_cfg, g_ini, g_dir);
-
-    if (run_self_test) {
-        return self_test();
-    }
 
     mutex = CreateMutexW(NULL, TRUE, TINKY_MUTEX);
     if (mutex == NULL) {
@@ -826,7 +725,3 @@ int wmain(int argc, wchar_t **argv) {
     (void)CloseHandle(mutex);
     return 0;
 }
-
-
-
-

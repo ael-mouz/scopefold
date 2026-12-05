@@ -2,6 +2,9 @@
 .vagrant/
 .vagrant-home/
 
+# Local tooling
+.tools/
+
 # Build output
 build/
 *.obj
@@ -11,12 +14,11 @@ build/
 *.exp
 *.lib
 
-# Runtime logs and test residue
+# Runtime logs
 *.log
 *.log.*
 svc.log
 winkey.log
-*.selftest
 
 # IDE
 .vs/

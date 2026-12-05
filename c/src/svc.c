@@ -17,7 +17,6 @@
 
 #include <winsvc.h>
 #include <tlhelp32.h>
-#include <stdio.h>
 
 /* Timings, named once instead of repeated as bare milliseconds. */
 enum {
@@ -378,12 +377,10 @@ static SC_HANDLE open_sc(DWORD access) {
     return manager;
 }
 
-/* Runs one operation against an existing service handle, closing the handles
- * exactly once. Every command that needs an installed service goes through
- * here, so the open/close/error plumbing exists once instead of five times. */
 typedef int (*service_action)(SC_HANDLE service);
 
-/* Opens the service, runs `action` on the handle, then closes it exactly once. */
+/* Opens the service, runs `action` on the handle, then closes it exactly once,
+ * so the open/close/error plumbing exists once instead of five times. */
 static int with_service(DWORD access, service_action action) {
     SC_HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     SC_HANDLE service;
@@ -978,5 +975,3 @@ int wmain(int argc, wchar_t **argv) {
     usage();
     return 1;
 }
-
-

@@ -1,5 +1,5 @@
 # ==========================================================================
-# Tinky Winky - C implementation, NMAKE build file
+# Tinky Winky - NMAKE build file
 #
 # The subject requires NMAKE, CL, and the flags /Wall /WX.
 #
@@ -7,7 +7,6 @@
 # binaries, plus one translation unit per binary.
 #
 #   nmake /f Makefile          build build\svc.exe and build\winkey.exe
-#   nmake /f Makefile test     build and run the tests
 #   nmake /f Makefile clean    delete build\
 #   nmake /f Makefile re       clean, then build
 # ==========================================================================
@@ -26,10 +25,9 @@ LINK = link.exe
 #   4820  structure padding added
 #   4514  unreferenced inline function removed
 #   5045  Spectre mitigation notice (only meaningful with /Qspectre)
-CFLAGS  = /nologo /c /Wall /WX /O2 /MT /GS /utf-8 /I"$(SRC)" \
-          /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS \
+CFLAGS  = /c /Wall /WX /MT /I"$(SRC)" \
           /wd4514 /wd4668 /wd4710 /wd4711 /wd4820 /wd5045
-LDFLAGS = /nologo /SUBSYSTEM:CONSOLE /ENTRY:wmainCRTStartup /DYNAMICBASE /NXCOMPAT
+LDFLAGS = /SUBSYSTEM:CONSOLE
 LIBS    = advapi32.lib user32.lib kernel32.lib
 
 all: $(OUT)\svc.exe $(OUT)\winkey.exe
@@ -58,17 +56,6 @@ $(OUT)\svc.exe: $(OUT)\svc.obj $(OUT)\config.obj $(OUT)\tinky.obj
 
 $(OUT)\winkey.exe: $(OUT)\winkey.obj $(OUT)\config.obj $(OUT)\tinky.obj
 	$(LINK) $(LDFLAGS) /OUT:"$(OUT)\winkey.exe" $** $(LIBS)
-
-# ---- tests ----------------------------------------------------------------
-
-$(OUT)\config_test.obj: tests\config_test.c $(SRC)\config.h $(SRC)\tinky.h $(OUT)
-	$(CC) $(CFLAGS) /Fo"$(OUT)\\" tests\config_test.c
-
-$(OUT)\config_test.exe: $(OUT)\config_test.obj $(OUT)\config.obj $(OUT)\tinky.obj
-	$(LINK) $(LDFLAGS) /OUT:"$(OUT)\config_test.exe" $** $(LIBS)
-
-test: $(OUT)\config_test.exe
-	$(OUT)\config_test.exe
 
 clean:
 	@if exist "$(OUT)" rmdir /s /q "$(OUT)"

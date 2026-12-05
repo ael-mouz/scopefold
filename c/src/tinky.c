@@ -17,10 +17,8 @@ BOOL file_exists(const wchar_t *path) {
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-/* SHCreateDirectoryExW creates intermediates and reports "already exists" as a
- * success, so the manual component-by-component loop is unnecessary. */
-/* Creates a directory and any missing parents.
- * An existing directory counts as success.
+/* Creates a directory and any missing parents. SHCreateDirectoryExW already
+ * treats "already exists" as success, so no manual loop is needed.
  */
 BOOL make_dir(const wchar_t *dir) {
     const int rc = SHCreateDirectoryExW(NULL, dir, NULL);
@@ -143,17 +141,6 @@ static BOOL put_escaped(wchar_t *out, size_t cch, size_t *used,
     return TRUE;
 }
 
-/* Escapes `text` as JSON string contents, without the surrounding quotes. */
-BOOL json_escape(wchar_t *out, size_t cch, const wchar_t *text) {
-    size_t used = 0;
-
-    if (out == NULL || cch == 0) {
-        return FALSE;
-    }
-    out[0] = L'\0';
-    return put_escaped(out, cch, &used, text);
-}
-
 /* Locale-independent ISO 8601 timestamp: JSON needs a stable date format. */
 void json_timestamp(wchar_t *out, size_t cch, const SYSTEMTIME *when) {
     (void)StringCchPrintfW(out, cch, L"%04u-%02u-%02uT%02u:%02u:%02u",
@@ -205,10 +192,8 @@ BOOL append_json_record(const wchar_t *path, const SYSTEMTIME *when,
     return ok;
 }
 
-/* A redirected stdout is not a console, so WriteConsoleW fails and the text is
- * written as UTF-8 instead. This is what keeps `svc.exe status > file` readable. */
-/* Console output when attached to a console, UTF-8 bytes when redirected.
- * This is what keeps `svc.exe status > file` readable.
+/* Console output when attached to a console, UTF-8 bytes when redirected:
+ * a pipe is not a console, so this keeps `svc.exe status > file` readable.
  */
 static void console_write(HANDLE stream, const wchar_t *text) {
     DWORD written = 0;
@@ -245,15 +230,6 @@ void console_out(const wchar_t *fmt, ...) {
 
     va_start(args, fmt);
     console_vwrite(GetStdHandle(STD_OUTPUT_HANDLE), fmt, args);
-    va_end(args);
-}
-
-/* printf-style output on stderr. */
-void console_err(const wchar_t *fmt, ...) {
-    va_list args;
-
-    va_start(args, fmt);
-    console_vwrite(GetStdHandle(STD_ERROR_HANDLE), fmt, args);
     va_end(args);
 }
 

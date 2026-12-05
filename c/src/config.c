@@ -5,11 +5,10 @@
 
 /* ------------------------------------------------------------ ini reader -- */
 
-/* GetPrivateProfileStringW returns zero for both "key absent" and "key present
- * but empty"; a sentinel default separates the two, which is what lets an empty
- * ignore_processes= clear the default list. */
-/* Reads one ini value.
- * FALSE = key absent, TRUE = present (possibly empty).
+/* Reads one ini value. FALSE means the key is absent, TRUE means present
+ * (possibly empty). GetPrivateProfileStringW returns zero for both, so a
+ * sentinel default separates them: an empty ignore_processes= clears the
+ * default list, an absent key keeps it.
  */
 static BOOL ini_str(const wchar_t *ini, const wchar_t *section, const wchar_t *key,
                     wchar_t *out, DWORD cch) {
@@ -27,9 +26,8 @@ static BOOL ini_str(const wchar_t *ini, const wchar_t *section, const wchar_t *k
     return TRUE;
 }
 
-/* Strict decimal parse: anything that is not a plain number keeps the default. */
-/* Reads an ini value as a number.
- * Anything that is not a plain decimal keeps the fallback.
+/* Reads an ini value as a number. Anything that is not a plain decimal keeps
+ * the fallback.
  */
 static DWORD ini_num(const wchar_t *ini, const wchar_t *section, const wchar_t *key,
                      DWORD fallback) {
