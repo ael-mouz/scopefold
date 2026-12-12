@@ -6,6 +6,7 @@
 .tools/
 
 # Build output
+build-tmp/
 build/
 *.obj
 *.exe
