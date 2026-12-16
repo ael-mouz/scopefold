@@ -11,9 +11,6 @@ in which it was installed. Therefore a service that installs the hook itself
 captures nothing. The keylogger has to run **inside the interactive session**,
 on its default desktop, while it is started and supervised by the service.
 
-The subject hints at the solution with the yellow `winlogon.exe` note: take a
-token from a process that already lives in the interactive session.
-
 ## 2. Trust and session layout
 
 ```
@@ -96,8 +93,7 @@ Notes that matter:
 - `DuplicateTokenEx` is required because a token obtained with
   `OpenProcessToken` is an **impersonation** token; `CreateProcessAsUser`
   needs a **primary** token. `TokenPrimary` is the whole point of the call.
-- `ImpersonateLoggedOnUser` satisfies the subject's "impersonate a SYSTEM
-  token" step. The impersonation is always paired with `RevertToSelf` on both
+- The service pairs each successful impersonation with `RevertToSelf` on both
   the success and the failure path.
 - The duplicated token carries `TokenSessionId` from `winlogon.exe`, which is
   why the child lands in the interactive session without an explicit
@@ -254,7 +250,7 @@ cannot exhaust memory or push the log far past its size budget.
 
 ### 6.6 Text and JSON output
 
-The default format stays locale-aware and human-readable, as the subject asks:
+The default format uses local date and time conventions.
 `GetDateFormatEx` / `GetTimeFormatEx` produce the user's date and time, and the
 foreground thread's keyboard layout decides each character. Setting
 `format=json` adds an alternative line-oriented format:
@@ -279,7 +275,7 @@ path. This is why stopping the service does not lose the last few keystrokes.
 
 ## 7. Hot update
 
-The bonus part suggests updating the service during its runtime. Two paths exist.
+The service supports two update paths.
 
 ### 7.1 Payload hot-swap (best effort)
 
@@ -334,7 +330,4 @@ running/stopped state.
 ## 9. What is intentionally absent
 
 Hiding the service from `sc query` / `tasklist`, password-mask capture,
-screen/microphone logging and a remote shell are **not** implemented. The
-subject lists them as bonus ideas; they convert a Windows API exercise into a
-credential-stealing implant with a command channel. The mandatory part and the
-engineering bonuses above are complete without them.
+screen/microphone logging and a remote shell are **not** implemented.
