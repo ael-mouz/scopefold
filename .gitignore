@@ -1,4 +1,6 @@
-# Vagrant state and box cache
+# Local Vagrant environment
+/Vagrantfile
+/provision/windows.ps1
 .vagrant/
 .vagrant-home/
 
